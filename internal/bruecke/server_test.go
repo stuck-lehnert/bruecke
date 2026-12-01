@@ -168,7 +168,7 @@ func TestIssueClientConfigReturnsDomainLocalNetwork(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open roots: %v", err)
 	}
-	domain, err := roots.AddDomain("Domain A", "", nil, "", []DomainLocalNetwork{{Type: "ethernet", Gateway: "10.10.0.1", Subnet: "10.10.0.0/24"}}, false, time.Unix(1, 0))
+	domain, err := roots.AddDomain("Domain A", "", nil, "", nil, []DomainLocalNetwork{{Type: "ethernet", Gateway: "10.10.0.1", Subnet: "10.10.0.0/24"}}, false, time.Unix(1, 0))
 	if err != nil {
 		t.Fatalf("add domain: %v", err)
 	}

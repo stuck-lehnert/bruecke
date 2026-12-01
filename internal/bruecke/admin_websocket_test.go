@@ -18,11 +18,11 @@ type testWireGuard struct {
 	statuses map[string]PeerStatus
 }
 
-func (w testWireGuard) Configure(context.Context, VPNSettings) error { return nil }
+func (w testWireGuard) Configure(context.Context, VPNSettings, ...Domain) error { return nil }
 func (w testWireGuard) ApplyDomainAccess(context.Context, VPNSettings, []Domain, []Client) error {
 	return nil
 }
-func (w testWireGuard) Reconfigure(context.Context, VPNSettings, VPNSettings, []Client) error {
+func (w testWireGuard) Reconfigure(context.Context, VPNSettings, VPNSettings, []Domain, []Client) error {
 	return nil
 }
 func (w testWireGuard) RotatePeer(context.Context, string, string, string, bool) error { return nil }

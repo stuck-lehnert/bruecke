@@ -28,7 +28,7 @@ func TestCertificateEnrollmentJSONFinishReturnsClientIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open roots: %v", err)
 	}
-	domain, err := roots.AddDomain("Domain A", caPEM, nil, "", []DomainLocalNetwork{{Type: "wifi", Name: "HQ Wi-Fi", SSID: "Corp Wi-Fi", Subnet: "192.168.10.0/24"}, {Type: "wifi", Name: "Branch Wi-Fi", SSID: "Branch Wi-Fi", Gateway: "192.168.20.1"}, {Type: "ethernet", Name: "HQ wired", Gateway: "10.10.0.1"}}, true, now)
+	domain, err := roots.AddDomain("Domain A", caPEM, nil, "", nil, []DomainLocalNetwork{{Type: "wifi", Name: "HQ Wi-Fi", SSID: "Corp Wi-Fi", Subnet: "192.168.10.0/24"}, {Type: "wifi", Name: "Branch Wi-Fi", SSID: "Branch Wi-Fi", Gateway: "192.168.20.1"}, {Type: "ethernet", Name: "HQ wired", Gateway: "10.10.0.1"}}, true, now)
 	if err != nil {
 		t.Fatalf("add domain: %v", err)
 	}

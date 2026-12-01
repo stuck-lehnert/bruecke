@@ -164,6 +164,23 @@ func (s *Store) Clients() []Client {
 	return clients
 }
 
+func (s *Store) wireGuardClientByIP(ip netip.Addr) (Client, bool) {
+	if !ip.IsValid() {
+		return Client{}, false
+	}
+	address := ip.String()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, client := range s.state.Clients {
+		if !client.Disabled && client.Type != "ssh" && (client.IP == address || client.IPv6 == address) {
+			client.GroupIDs = s.clientGroupIDsLocked(client.ID, client.DomainID)
+			return client, true
+		}
+	}
+	return Client{}, false
+}
+
 func (s *Store) Client(id string) (Client, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

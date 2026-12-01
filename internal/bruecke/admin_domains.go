@@ -21,6 +21,11 @@ func (s *Server) handleAdminDomains(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		req.OutboundVPN = strings.TrimSpace(req.OutboundVPN)
+		if err := validateOutboundVPN(req.OutboundVPN); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 		s.domainPolicyMu.Lock()
 		defer s.domainPolicyMu.Unlock()
 
@@ -29,7 +34,8 @@ func (s *Server) handleAdminDomains(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		domain, err := s.roots.AddDomain(req.Name, req.PEM, req.DNSServers, req.SearchDomain, req.domainLocalNetworks(), req.AutoEnrollEnabled, s.now())
+		domain, err := s.roots.AddDomain(req.Name, req.PEM, req.DNSServers, req.SearchDomain,
+			req.LocalSearchDomains, req.domainLocalNetworks(), req.AutoEnrollEnabled, s.now(), req.OutboundVPN)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -65,6 +71,14 @@ func (s *Server) handleAdminDomain(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		if req.OutboundVPN != nil {
+			config := strings.TrimSpace(*req.OutboundVPN)
+			if err := validateOutboundVPN(config); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			req.OutboundVPN = &config
+		}
 		s.domainPolicyMu.Lock()
 		defer s.domainPolicyMu.Unlock()
 
@@ -82,13 +96,15 @@ func (s *Server) handleAdminDomain(w http.ResponseWriter, r *http.Request) {
 			req.Access = &access
 		}
 		domain, err := s.roots.UpdateDomain(id, DomainPatch{
-			Name:              req.Name,
-			PEM:               req.PEM,
-			DNSServers:        req.DNSServers,
-			SearchDomain:      req.SearchDomain,
-			LocalNetworks:     req.domainLocalNetworks(),
-			AutoEnrollEnabled: req.AutoEnrollEnabled,
-			Access:            req.Access,
+			Name:               req.Name,
+			PEM:                req.PEM,
+			DNSServers:         req.DNSServers,
+			SearchDomain:       req.SearchDomain,
+			LocalSearchDomains: req.LocalSearchDomains,
+			OutboundVPN:        req.OutboundVPN,
+			LocalNetworks:      req.domainLocalNetworks(),
+			AutoEnrollEnabled:  req.AutoEnrollEnabled,
+			Access:             req.Access,
 		})
 		if err != nil {
 			if errors.Is(err, ErrDomainNotFound) {
@@ -158,8 +174,9 @@ func (s *Server) handleAdminDomain(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		remaining := make([]Domain, 0)
-		for _, domain := range s.roots.Domains() {
+		domains := s.roots.Domains()
+		remaining := make([]Domain, 0, len(domains))
+		for _, domain := range domains {
 			if containsID(domain.Access.DomainIDs, id) {
 				http.Error(w, "domain is used by a domain access rule; remove the assignment first", http.StatusConflict)
 				return
@@ -178,18 +195,15 @@ func (s *Server) handleAdminDomain(w http.ResponseWriter, r *http.Request) {
 			clients = s.store.Clients()
 		}
 		if s.wg != nil {
-			if err := s.wg.Reconfigure(r.Context(), previous, next, clients); err != nil {
+			if err := s.wg.Reconfigure(r.Context(), previous, next, remaining, clients); err != nil {
 				http.Error(w, "domain delete apply failed", http.StatusInternalServerError)
 				return
 			}
 		}
 		if err := s.roots.Delete(id); err != nil {
 			if s.wg != nil {
-				if restoreErr := s.wg.Reconfigure(r.Context(), next, previous, clients); restoreErr != nil && s.logger != nil {
+				if restoreErr := s.wg.Reconfigure(r.Context(), next, previous, domains, clients); restoreErr != nil && s.logger != nil {
 					s.logger.Printf("wireguard domain delete rollback failed: %v", restoreErr)
-				}
-				if restoreErr := s.syncDomainAccess(r.Context()); restoreErr != nil && s.logger != nil {
-					s.logger.Printf("wireguard domain access rollback failed: %v", restoreErr)
 				}
 			}
 			if errors.Is(err, ErrDomainNotFound) {
@@ -199,9 +213,7 @@ func (s *Server) handleAdminDomain(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		if s.applyDomainAccess(w, r) {
-			w.WriteHeader(http.StatusNoContent)
-		}
+		w.WriteHeader(http.StatusNoContent)
 	default:
 		methodNotAllowed(w, http.MethodPatch+", "+http.MethodDelete)
 	}
@@ -227,9 +239,7 @@ func (s *Server) reconfigureInterface(ctx context.Context, previous VPNSettings)
 		return err
 	}
 	if !sameWireGuardInterfaceSettings(previous, next) {
-		if err := s.wg.Reconfigure(ctx, previous, next, s.domainPolicyClients()); err != nil {
-			return err
-		}
+		return s.wg.Reconfigure(ctx, previous, next, s.domains(), s.domainPolicyClients())
 	}
 	return s.syncDomainAccess(ctx)
 }

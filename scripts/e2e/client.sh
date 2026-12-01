@@ -78,11 +78,14 @@ configure_remote_subnets() {
 		(.groups | any(.id == "all" and .built_in == true))
 		and (.groups | any(.id == ("domain:" + $domain) and .type == "domain" and .built_in == true))
 	' /work/groups.json >/dev/null
-	printf '%s' '{"dns_servers":["1.1.1.1"]}' > /work/domain-dns-one.json
+	printf '%s' '{"dns_servers":["1.1.1.1"],"search_domain":"corp.example","local_search_domains":["apps.example"]}' > /work/domain-dns-one.json
 	curl -fsS -b /work/admin-cookie.txt -X PATCH "http://server:8080/api/admin/domains/$domain_path" \
 		-H 'Content-Type: application/json' \
 		--data-binary @/work/domain-dns-one.json > /work/domain-dns-one-response.json
-	jq -e --arg domain "$domain_id" '.id == $domain and .dns_servers == ["1.1.1.1"]' /work/domain-dns-one-response.json >/dev/null
+	jq -e --arg domain "$domain_id" '
+		.id == $domain and .dns_servers == ["1.1.1.1"] and .local_search_domains == ["apps.example"]
+	' /work/domain-dns-one-response.json >/dev/null
+	gateway=$(jq -er .wg_server_ip /work/domain-dns-one-response.json)
 	curl -fsS -b /work/admin-cookie.txt -X POST http://server:8080/api/admin/remote-subnets \
 		-H 'Content-Type: application/json' \
 		--data-binary @/work/remote-free.json > /work/remote-free-response.json
@@ -103,9 +106,9 @@ configure_remote_subnets() {
 		-H 'Content-Type: application/json' \
 		--data-binary @/work/manual-enroll.json > /work/manual-enroll-response.json
 	jq -e --arg hostname "$MANUAL_HOSTNAME" \
-		--arg free "$REMOTE_FREE_CIDR" --arg restricted "$REMOTE_RESTRICTED_CIDR" '
+		--arg free "$REMOTE_FREE_CIDR" --arg restricted "$REMOTE_RESTRICTED_CIDR" --arg dns "DNS = $gateway, corp.example" '
 		.hostname == $hostname and (.config | contains("[Interface]"))
-		and (.config | contains("PrivateKey = ")) and (.config | contains("DNS = 1.1.1.1"))
+		and (.config | contains("PrivateKey = ")) and (.config | contains($dns + "\n"))
 		and ((.config | contains($free)) | not) and ((.config | contains($restricted)) | not)
 	' /work/manual-enroll-response.json >/dev/null
 	printf '%s' '{"dns_servers":["8.8.8.8"]}' > /work/domain-dns-two.json
@@ -117,8 +120,8 @@ configure_remote_subnets() {
 	curl -fsS -b /work/admin-cookie.txt -X POST http://server:8080/api/admin/manual-enroll \
 		-H 'Content-Type: application/json' \
 		--data-binary @/work/manual-second-enroll.json > /work/manual-second-enroll-response.json
-	jq -e --arg hostname "$MANUAL_SECOND_HOSTNAME" '
-		.hostname == $hostname and (.config | contains("DNS = 8.8.8.8"))
+	jq -e --arg hostname "$MANUAL_SECOND_HOSTNAME" --arg dns "DNS = $gateway, corp.example" '
+		.hostname == $hostname and (.config | contains($dns + "\n"))
 	' /work/manual-second-enroll-response.json >/dev/null
 }
 

@@ -89,24 +89,28 @@ type adminUpdateGroupRequest struct {
 }
 
 type adminCreateDomainRequest struct {
-	Name              string                   `json:"name"`
-	PEM               string                   `json:"pem,omitempty"`
-	DNSServers        []string                 `json:"dns_servers,omitempty"`
-	SearchDomain      string                   `json:"search_domain,omitempty"`
-	LocalNetworks     []DomainLocalNetwork     `json:"local_networks,omitempty"`
-	LocalNetwork      legacyDomainLocalNetwork `json:"local_network,omitempty"`
-	AutoEnrollEnabled bool                     `json:"auto_enroll_enabled,omitempty"`
+	Name               string                   `json:"name"`
+	PEM                string                   `json:"pem,omitempty"`
+	DNSServers         []string                 `json:"dns_servers,omitempty"`
+	SearchDomain       string                   `json:"search_domain,omitempty"`
+	LocalSearchDomains []string                 `json:"local_search_domains,omitempty"`
+	OutboundVPN        string                   `json:"outbound_vpn_config,omitempty"`
+	LocalNetworks      []DomainLocalNetwork     `json:"local_networks,omitempty"`
+	LocalNetwork       legacyDomainLocalNetwork `json:"local_network,omitempty"`
+	AutoEnrollEnabled  bool                     `json:"auto_enroll_enabled,omitempty"`
 }
 
 type adminUpdateDomainRequest struct {
-	Name              *string                   `json:"name,omitempty"`
-	PEM               *string                   `json:"pem,omitempty"`
-	DNSServers        *[]string                 `json:"dns_servers,omitempty"`
-	SearchDomain      *string                   `json:"search_domain,omitempty"`
-	LocalNetworks     *[]DomainLocalNetwork     `json:"local_networks,omitempty"`
-	LocalNetwork      *legacyDomainLocalNetwork `json:"local_network,omitempty"`
-	AutoEnrollEnabled *bool                     `json:"auto_enroll_enabled,omitempty"`
-	Access            *DomainAccess             `json:"access,omitempty"`
+	Name               *string                   `json:"name,omitempty"`
+	PEM                *string                   `json:"pem,omitempty"`
+	DNSServers         *[]string                 `json:"dns_servers,omitempty"`
+	SearchDomain       *string                   `json:"search_domain,omitempty"`
+	LocalSearchDomains *[]string                 `json:"local_search_domains,omitempty"`
+	OutboundVPN        *string                   `json:"outbound_vpn_config,omitempty"`
+	LocalNetworks      *[]DomainLocalNetwork     `json:"local_networks,omitempty"`
+	LocalNetwork       *legacyDomainLocalNetwork `json:"local_network,omitempty"`
+	AutoEnrollEnabled  *bool                     `json:"auto_enroll_enabled,omitempty"`
+	Access             *DomainAccess             `json:"access,omitempty"`
 }
 
 type adminDeleteDomainRequest struct {

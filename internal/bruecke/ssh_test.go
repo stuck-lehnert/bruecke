@@ -82,7 +82,7 @@ func newSSHFixture(t *testing.T) *sshFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	domain, err := roots.AddDomain("SSH test", "", nil, "example.test", nil, false, time.Now())
+	domain, err := roots.AddDomain("SSH test", "", nil, "example.test", nil, nil, false, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -434,7 +434,7 @@ func TestSSHDestinationIsolationAndAssignments(t *testing.T) {
 	f := newSSHFixture(t)
 	client := f.add(t, "jump", "ssh", sshTestSigner(t))
 	peer := f.add(t, "pc", "", nil)
-	other, err := f.roots.AddDomain("Other domain", "", nil, "other.test", nil, false, time.Now())
+	other, err := f.roots.AddDomain("Other domain", "", nil, "other.test", nil, nil, false, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

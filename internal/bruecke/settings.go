@@ -194,7 +194,7 @@ func normalizeVPNSettings(settings VPNSettings) (VPNSettings, error) {
 
 	searchDomain := strings.TrimSpace(settings.SearchDomain)
 	if searchDomain != "" {
-		normalized, err := normalizeHostname(searchDomain)
+		normalized, err := normalizeDNSSuffix(searchDomain)
 		if err != nil {
 			return VPNSettings{}, fmt.Errorf("search domain: %w", err)
 		}

@@ -66,6 +66,8 @@ test('editing a domain never prepopulates or replaces its existing CA certificat
     name: 'Example',
     dns_servers: ['9.9.9.9', '1.1.1.1'],
     search_domain: 'corp.example',
+    local_search_domains: ['legacy.example', 'apps.example'],
+    outbound_vpn_enabled: true,
     certificate: { subject: 'Existing CA' },
     auto_enroll_enabled: false,
   }
@@ -74,6 +76,10 @@ test('editing a domain never prepopulates or replaces its existing CA certificat
     dns_servers: '9.9.9.9, 1.1.1.1',
     search_domain: 'corp.example',
     pem: '',
+    local_search_domains: 'legacy.example, apps.example',
+    outbound_vpn_config: '',
+    outbound_vpn_enabled: true,
+    remove_outbound_vpn: false,
     auto_enroll_enabled: false,
     local_networks: [],
   })

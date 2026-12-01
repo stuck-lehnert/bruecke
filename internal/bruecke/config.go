@@ -47,6 +47,7 @@ type Config struct {
 	WGClientAllowedIPs     string
 	WGDNSServers           string
 	WGSearchDomain         string
+	GlobalDNSUpstreams     []string
 	WGPersistentKeepalive  int
 	WGConnectedWithin      time.Duration
 	ApplyWireGuard         bool
@@ -241,6 +242,7 @@ func LoadConfig() (Config, error) {
 		WGClientAllowedIPs:     getenv("BRUECKE_WG_CLIENT_ALLOWED_IPS", "0.0.0.0/0, ::/0"),
 		WGDNSServers:           getenv("BRUECKE_WG_DNS", "9.9.9.9"),
 		WGSearchDomain:         strings.TrimSpace(os.Getenv("BRUECKE_WG_SEARCH_DOMAIN")),
+		GlobalDNSUpstreams:     getenvList("BRUECKE_GLOBAL_DNS_UPSTREAMS", []string{defaultGlobalDNSUpstream}),
 		WGPersistentKeepalive:  keepalive,
 		WGConnectedWithin:      time.Duration(connectedSeconds) * time.Second,
 		ApplyWireGuard:         applyWG,

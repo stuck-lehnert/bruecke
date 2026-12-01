@@ -101,6 +101,24 @@ With `BRUECKE_APPLY_WG=true` (the default), bruecke installs the isolation rules
 
 For an existing managed container, rebuild and replace it with `scripts/relaunch`. If the WireGuard interface survives a daemon restart (for example, on a native installation), take it down before upgrading so the old tunnel does not remain active if setup fails. Setup stops if it cannot install the firewall, if stored domain pools overlap, or if client addresses do not belong to their assigned domain. Clients with valid assignments keep their existing configurations.
 
+### DNS through the domain gateway
+
+Brücke listens for DNS on UDP and TCP port 53 on the WireGuard gateways, not on the public interface. Set a domain's **DNS servers**, **Search domain**, and optional **Local search domains** in the domain editor. Queries for those suffixes go to that domain's DNS servers. The same applies to a remote domain, but only for devices that its access grants cover. Local search domains affect routing only; clients don't append them to short names.
+
+The most specific matching suffix wins. An equally specific match in the requesting device's own domain takes precedence. Queries for known private suffixes do not fall back to public DNS, even if access is denied or the domain's resolver is unavailable. The configured domain DNS servers must be reachable from the Brücke server; this feature does not publish them directly to remote devices.
+
+Other queries go to Quad9's malware-blocking DNS over HTTPS by default. To use different encrypted upstreams, set `BRUECKE_GLOBAL_DNS_UPSTREAMS` to a comma-separated list of `https://host/dns-query` (DoH) or `tls://host[:port]` (DoT) URLs. Client queries are never retried over plaintext public DNS. Brücke uses the server's resolver to look up the upstream servers' own hostnames.
+
+New client profiles use only their own gateway IP as the DNS server (port 53 is implicit), and advertise only their own primary search domain. Update existing profiles to use the proxy. With `BRUECKE_APPLY_WG=false`, the operator must provide DNS on the advertised gateway addresses.
+
+### Outbound WireGuard per domain
+
+In the domain editor, upload or paste an **Outbound WireGuard** configuration for the VPN exit. Brücke routes that domain's internet traffic, including requests to the global secure DNS upstreams, through the exit. Routes between WireGuard devices and to existing remote subnets still follow their access grants. DNS for configured search domains still goes to those domains' resolvers.
+
+Use a single `[Peer]` with an `Endpoint`, `AllowedIPs` containing `0.0.0.0/0`, `::/0`, or both, and an `[Interface]` address for every carried address family. Brücke manages routes and DNS itself and does not execute `wg-quick` hooks. Traffic does not fall back to the server's normal internet connection when the tunnel is down or when the configuration lacks a default route for that address family. Remove the exit in the domain editor to restore normal routing.
+
+This feature requires managed WireGuard (`BRUECKE_APPLY_WG=true`) and IP forwarding. If you have disabled Brücke's internet gateway setup, enable forwarding in the WireGuard network namespace yourself. New profiles for these domains are full-tunnel; update any existing split-tunnel profiles so client traffic actually reaches Brücke. Treat the uploaded configuration and the server's domain store as confidential: the configuration contains a private key. The admin API does not return it.
+
 ## Deployment options
 
 ### Direct HTTPS
@@ -167,6 +185,7 @@ Common settings:
 | `BRUECKE_WG_CIDR` | `10.44.0.0/24` | IPv4 seed range for generated domain pools. |
 | `BRUECKE_WG_IPV6_CIDR` | `fd44:44:44::/64` | IPv6 seed range for generated domain pools. |
 | `BRUECKE_WG_DNS` | `9.9.9.9` | Initial DNS servers for new domains; editable per domain. |
+| `BRUECKE_GLOBAL_DNS_UPSTREAMS` | `https://dns.quad9.net/dns-query` | Comma-separated DoH or DoT upstreams for queries outside configured search domains. |
 | `BRUECKE_WG_OUTBOUND_INTERFACE` | `auto` | Outbound interface for forwarding and NAT; `-` disables gateway setup. |
 | `BRUECKE_APPLY_WG` | `true` | Run the privileged WireGuard scripts; set `false` for local API development. |
 

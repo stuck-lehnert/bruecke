@@ -7,12 +7,13 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
 type WireGuard interface {
-	Configure(ctx context.Context, settings VPNSettings) error
-	Reconfigure(ctx context.Context, previous, next VPNSettings, clients []Client) error
+	Configure(ctx context.Context, settings VPNSettings, domains ...Domain) error
+	Reconfigure(ctx context.Context, previous, next VPNSettings, domains []Domain, clients []Client) error
 	ApplyDomainAccess(ctx context.Context, settings VPNSettings, domains []Domain, clients []Client) error
 	RotatePeer(ctx context.Context, oldPublicKey, newPublicKey, allowedIP string, enabled bool) error
 	SetPeer(ctx context.Context, publicKey, allowedIP string, enabled bool) error
@@ -27,13 +28,23 @@ type PeerStatus struct {
 type ScriptWireGuard struct {
 	cfg    Config
 	logger *log.Logger
+	dns    *DNSProxy
+
+	egressMu sync.Mutex
+	egress   domainEgressRuntime
 }
 
 func NewScriptWireGuard(cfg Config, logger *log.Logger) *ScriptWireGuard {
 	return &ScriptWireGuard{cfg: cfg, logger: logger}
 }
 
-func (w *ScriptWireGuard) Configure(ctx context.Context, settings VPNSettings) error {
+// SetDNSProxy attaches the DNS service before the WireGuard interface is configured.
+func (w *ScriptWireGuard) SetDNSProxy(proxy *DNSProxy) {
+	w.dns = proxy
+	proxy.inbound = w.cfg.WGInterface
+}
+
+func (w *ScriptWireGuard) Configure(ctx context.Context, settings VPNSettings, domains ...Domain) error {
 	if !w.cfg.ApplyWireGuard {
 		return nil
 	}
@@ -44,17 +55,32 @@ func (w *ScriptWireGuard) Configure(ctx context.Context, settings VPNSettings) e
 	if err := installWireGuardDomainIsolation(ctx, w.cfg.WGInterface, networks, ipv6Networks); err != nil {
 		return err
 	}
+	specs, err := domainEgressSpecs(w.cfg.WGInterface, domains)
+	if err != nil {
+		return err
+	}
+	if len(specs) != 0 {
+		if err := installEgressRules(ctx, w.cfg.WGInterface, specs, networks, ipv6Networks); err != nil {
+			return err
+		}
+	}
 
 	if err := w.run(ctx, w.cfg.WGUpScript, w.cfg.WGInterface, addressCIDRs, strconv.Itoa(w.cfg.WGListenPort), w.cfg.WGPrivateKeyFile, w.cfg.WGOutboundInterface, strings.Join(networks, ","), strings.Join(ipv6Networks, ",")); err != nil {
 		return err
 	}
+	if w.dns != nil {
+		if err := w.dns.syncGateways(ctx, w.cfg.WGInterface, addressCIDRs); err != nil {
+			return err
+		}
+	}
+
 	if w.logger != nil {
 		w.logger.Printf("wireguard configured interface=%s addresses=%s ipv4=%s ipv6=%s", w.cfg.WGInterface, addressCIDRs, strings.Join(networks, ","), strings.Join(ipv6Networks, ","))
 	}
 	return nil
 }
 
-func (w *ScriptWireGuard) Reconfigure(ctx context.Context, previous, next VPNSettings, clients []Client) error {
+func (w *ScriptWireGuard) Reconfigure(ctx context.Context, previous, next VPNSettings, domains []Domain, clients []Client) error {
 	if !w.cfg.ApplyWireGuard {
 		return nil
 	}
@@ -62,9 +88,16 @@ func (w *ScriptWireGuard) Reconfigure(ctx context.Context, previous, next VPNSet
 		if err := w.down(ctx, previous); err != nil {
 			return err
 		}
-		if err := w.Configure(ctx, next); err != nil {
+		// SO_BINDTODEVICE binds to the old interface index, not its name.
+		if w.dns != nil {
+			w.dns.Close()
+		}
+		if err := w.Configure(ctx, next, domains...); err != nil {
 			return err
 		}
+	}
+	if err := w.ApplyDomainAccess(ctx, next, domains, clients); err != nil {
+		return err
 	}
 	return w.Sync(ctx, clients)
 }
@@ -82,7 +115,13 @@ func (w *ScriptWireGuard) ApplyDomainAccess(ctx context.Context, settings VPNSet
 		err = installWireGuardDomainIsolation(ctx, w.cfg.WGInterface, ipv4, ipv6, grants...)
 	}
 	if err == nil {
-		return nil
+		specs, err := domainEgressSpecs(w.cfg.WGInterface, domains)
+		if err != nil {
+			return err
+		}
+		w.egressMu.Lock()
+		defer w.egressMu.Unlock()
+		return w.egress.sync(ctx, w.cfg.WGInterface, specs, ipv4, ipv6)
 	}
 
 	// Restore isolation on failure rather than leave obsolete exceptions active.

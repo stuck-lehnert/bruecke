@@ -45,6 +45,13 @@ func main() {
 
 	wg := bruecke.NewScriptWireGuard(cfg, logger)
 	if cfg.ApplyWireGuard {
+		dnsProxy, err := bruecke.NewDNSProxy(cfg, store, roots, logger)
+		if err != nil {
+			logger.Fatalf("dns proxy: %v", err)
+		}
+		defer dnsProxy.Close()
+		wg.SetDNSProxy(dnsProxy)
+
 		domains := roots.Domains()
 		clients := store.Clients()
 		interfaceSettings, err := bruecke.DomainInterfaceSettings(domains, seedSettings)
@@ -56,17 +63,17 @@ func main() {
 		}
 
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		if err := wg.Configure(ctx, interfaceSettings); err != nil {
+		if err := wg.Configure(ctx, interfaceSettings, domains...); err != nil {
 			cancel()
 			logger.Fatalf("wireguard configure: %v", err)
-		}
-		if err := wg.Sync(ctx, clients); err != nil {
-			cancel()
-			logger.Fatalf("wireguard sync: %v", err)
 		}
 		if err := wg.ApplyDomainAccess(ctx, interfaceSettings, domains, clients); err != nil {
 			cancel()
 			logger.Fatalf("wireguard domain access: %v", err)
+		}
+		if err := wg.Sync(ctx, clients); err != nil {
+			cancel()
+			logger.Fatalf("wireguard sync: %v", err)
 		}
 		cancel()
 	}

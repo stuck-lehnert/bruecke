@@ -25,11 +25,11 @@ func TestRootStoreCreatesManualOnlyDomainsWithGeneratedPools(t *testing.T) {
 		{Type: "wifi", Name: " Headquarters Wi-Fi ", SSID: " Corp Wi-Fi ", Gateway: "192.168.10.1", Subnet: "192.168.10.12/24", SearchDomain: "CORP.EXAMPLE."},
 		{Type: "ethernet", Name: "Headquarters wired", Gateway: "10.10.0.1", Subnet: "10.10.0.0/24"},
 	}
-	first, err := store.AddDomain("Domain A", "", []string{"1.1.1.1"}, "corp.example", localNetworks, true, time.Unix(1, 0))
+	first, err := store.AddDomain("Domain A", "", []string{"1.1.1.1"}, "corp.example", nil, localNetworks, true, time.Unix(1, 0))
 	if err != nil {
 		t.Fatalf("add first: %v", err)
 	}
-	second, err := store.AddDomain("Domain B", "", nil, "", nil, true, time.Unix(2, 0))
+	second, err := store.AddDomain("Domain B", "", nil, "", nil, nil, true, time.Unix(2, 0))
 	if err != nil {
 		t.Fatalf("add second: %v", err)
 	}
@@ -120,7 +120,7 @@ func TestRootStoreRejectsMicrosoftOrganizationCA(t *testing.T) {
 		t.Fatalf("open store: %v", err)
 	}
 	pemData := testCAPEM(t, pkix.Name{CommonName: "MS-Organization-Access"})
-	_, err = store.AddDomain("Entra", pemData, nil, "", nil, true, time.Unix(1, 0))
+	_, err = store.AddDomain("Entra", pemData, nil, "", nil, nil, true, time.Unix(1, 0))
 	if err == nil || !strings.Contains(err.Error(), "MS-Organization") {
 		t.Fatalf("error=%v", err)
 	}
@@ -131,7 +131,7 @@ func TestRootStoreDeleteKeepsDomainWhenSavingFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	domain, err := store.AddDomain("Domain A", "", nil, "", nil, false, time.Now())
+	domain, err := store.AddDomain("Domain A", "", nil, "", nil, nil, false, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

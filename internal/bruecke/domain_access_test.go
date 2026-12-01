@@ -33,7 +33,7 @@ func TestAdminDomainAccessLifecycle(t *testing.T) {
 	}
 	addDomain := func(name string) Domain {
 		t.Helper()
-		domain, err := roots.AddDomain(name, "", nil, "", nil, false, time.Now())
+		domain, err := roots.AddDomain(name, "", nil, "", nil, nil, false, time.Now())
 		if err != nil {
 			t.Fatal(err)
 		}

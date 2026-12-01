@@ -139,3 +139,45 @@ blocked "$a" 10.77.1.2 -e 42007
 blocked "$a" fd77:1::2 -e 42007
 reaches "$b" 10.77.0.2
 reaches "$b" fd77::2
+
+# The simulated IPv4-only exit and the ordinary uplink can both reach the
+# test destination. The exit has no route back to the client pool, so
+# receiving a reply through the exit also checks masquerading.
+make_peer vpn-exit 198.51.100.2 2001:db8:1::2 198.51.100.1 2001:db8:1::1
+exit_peer=$peer
+ip addr add 198.51.100.1/24 dev vpn-exit
+in_peer "$exit_peer" ip route del default
+in_peer "$exit_peer" ip addr del 198.51.100.2/32 dev eth0
+in_peer "$exit_peer" ip addr add 198.51.100.2/24 dev eth0
+in_peer "$exit_peer" ip addr add 192.0.2.2/32 dev lo
+in_peer "$exit_peer" ip link set lo up
+
+mark=1073741824
+ip -4 route add default via 198.51.100.2 dev vpn-exit table "$mark" metric 100
+ip -4 route add blackhole default table "$mark" metric 32767
+ip -6 route add blackhole default table "$mark" metric 32767
+ip -4 rule add pref 11000 fwmark "$mark" lookup "$mark"
+ip -6 rule add pref 11000 fwmark "$mark" lookup "$mark"
+nft -f "$fixtures/egress.nft"
+
+# The exit can return established traffic but cannot initiate connections to Brücke.
+blocked "$exit_peer" 198.51.100.1
+
+# Remove the ordinary IPv4 route briefly to prove the packet used the exit.
+ip addr del 192.0.2.1/24 dev outside
+reaches "$a" 192.0.2.2
+blocked "$b" 192.0.2.2
+ip addr add 192.0.2.1/24 dev outside
+reaches "$b" 192.0.2.2
+reaches "$b" 2001:db8::2
+blocked "$a" 2001:db8::2
+
+# Access grants and same-domain traffic work independently of the exit.
+reaches "$a" 10.77.0.3
+blocked "$a" 10.77.1.2
+reaches "$b" 10.77.0.2
+
+# Deleting even the policy rule cannot leak client traffic to the uplink.
+ip -4 rule del pref 11000 fwmark "$mark" lookup "$mark"
+blocked "$a" 192.0.2.2
+reaches "$b" 192.0.2.2

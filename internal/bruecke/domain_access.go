@@ -114,6 +114,9 @@ func allowedIPsWithDomainAccess(base string, domains []Domain, clients []Client,
 			routedDomains[domain.ID] = true
 		}
 		if domain.ID == client.DomainID {
+			if domain.OutboundVPNEnabled {
+				base = "0.0.0.0/0, ::/0"
+			}
 			// The receiving peer needs routes to the source pools too: WireGuard
 			// checks the source of incoming packets against its AllowedIPs.
 			for _, sourceID := range domain.Access.DomainIDs {
@@ -157,4 +160,23 @@ func allowedIPsWithDomainAccess(base string, domains []Domain, clients []Client,
 		extra = append([]string{base}, extra...)
 	}
 	return strings.Join(extra, ", ")
+}
+
+func withDNSGatewayRoute(routes, gateway string) string {
+	addr, err := netip.ParseAddr(gateway)
+	if err != nil {
+		return routes
+	}
+	for route := range strings.SplitSeq(routes, ",") {
+		prefix, err := netip.ParsePrefix(strings.TrimSpace(route))
+		if err == nil && prefix.Contains(addr) {
+			return routes
+		}
+	}
+
+	host := netip.PrefixFrom(addr, addr.BitLen()).String()
+	if strings.TrimSpace(routes) == "" {
+		return host
+	}
+	return routes + ", " + host
 }

@@ -22,6 +22,15 @@ export default {
   'ui.profile_label_spaced': ' Profilname ',
   'ui.replace_spaced': ' Ersetzen ',
   'ui.search_domain_spaced': ' Suchdomäne ',
+  'ui.local_search_domains': 'Weitere lokale Suchdomänen',
+  'ui.local_search_domains_help':
+    'Durch Komma oder Leerzeichen trennen. Nur die Hauptsuchdomäne wird in Client-Konfigurationen eingetragen.',
+  'ui.outbound_vpn': 'Ausgehender VPN',
+  'ui.outbound_vpn_configured': 'Konfiguriert',
+  'ui.outbound_vpn_config': 'WireGuard-Konfiguration',
+  'ui.outbound_vpn_help':
+    'WireGuard-Konfiguration mit Standardroute einfügen. Leer lassen, um die gespeicherte Konfiguration beizubehalten. Private Schlüssel werden nicht erneut angezeigt.',
+  'ui.outbound_vpn_remove': 'Gespeicherten ausgehenden VPN entfernen',
   'ui.template_path_spaced': ' Vorlagenpfad: ',
   'ui.type_spaced': ' Typ ',
   'ui.windows_startup_runs_write_spaced': ' Windows-Startskripte schreiben nach ',

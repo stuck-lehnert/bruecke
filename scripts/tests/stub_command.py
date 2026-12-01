@@ -43,14 +43,17 @@ def curl_response(arguments, state):
             {"id": "domain:domain id", "type": "domain", "built_in": True},
         ]})
     if "/api/admin/domains/" in url:
-        state["dns"] = payload["dns_servers"][0]
-        return json.dumps({"id": "domain id", **payload})
+        domain = state.setdefault("domain", {"id": "domain id", "wg_server_ip": "10.88.0.1"})
+        domain.update(payload)
+        return json.dumps(domain)
     if url.endswith("/api/admin/remote-subnets"):
         return json.dumps({"id": payload["name"], **payload})
     if url.endswith("/api/admin/manual-enroll"):
+        domain = state["domain"]
+        dns = ", ".join(filter(None, (domain["wg_server_ip"], domain.get("search_domain"))))
         return json.dumps({
             "hostname": payload["hostname"],
-            "config": f"[Interface]\nPrivateKey = manual-key\nDNS = {state['dns']}\n",
+            "config": f"[Interface]\nPrivateKey = manual-key\nDNS = {dns}\n",
         })
     if url.endswith("/api/admin/groups"):
         return json.dumps({"id": payload["name"], **payload})

@@ -49,7 +49,7 @@ func TestDNSConfigLineIncludesSearchDomain(t *testing.T) {
 		t.Fatalf("open settings: %v", err)
 	}
 	server := NewServer(Config{}, ServerDependencies{Settings: store})
-	if got := server.dnsConfigLine(); got != "10.44.0.1, 1.1.1.1, corp.example.com" {
+	if got := server.dnsConfigLine(); got != "10.44.0.1, corp.example.com" {
 		t.Fatalf("dns line=%q", got)
 	}
 }

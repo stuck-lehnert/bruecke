@@ -55,7 +55,7 @@ type ClientRepository interface {
 type RootRepository interface {
 	Domains() []Domain
 	Domain(id string) (Domain, error)
-	AddDomain(name, pem string, dns []string, searchDomain string, localNetworks []DomainLocalNetwork, autoEnroll bool, now time.Time) (Domain, error)
+	AddDomain(name, pem string, dns []string, searchDomain string, localSearchDomains []string, localNetworks []DomainLocalNetwork, autoEnroll bool, now time.Time, outboundVPN ...string) (Domain, error)
 	UpdateDomain(id string, patch DomainPatch) (Domain, error)
 	RemoveDomainAccessReferences(clientID, groupID string) error
 	Delete(id string) error

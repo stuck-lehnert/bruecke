@@ -21,7 +21,7 @@ type recordingDomainReconfigure struct {
 	err   error
 }
 
-func (w *recordingDomainReconfigure) Reconfigure(_ context.Context, _, next VPNSettings, _ []Client) error {
+func (w *recordingDomainReconfigure) Reconfigure(_ context.Context, _, next VPNSettings, _ []Domain, _ []Client) error {
 	w.calls++
 	w.next = next
 	return w.err
@@ -38,7 +38,7 @@ func newDomainDeleteServer(t *testing.T) (*Server, *RootStore, *Store, Domain, *
 	if err != nil {
 		t.Fatal(err)
 	}
-	domain, err := roots.AddDomain("Domain A", "", nil, "", nil, false, time.Now())
+	domain, err := roots.AddDomain("Domain A", "", nil, "", nil, nil, false, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}

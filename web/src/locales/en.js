@@ -23,6 +23,15 @@ export default {
   'ui.replace_spaced': ' Replace ',
   'ui.ssid_spaced': ' SSID ',
   'ui.search_domain_spaced': ' Search domain ',
+  'ui.local_search_domains': 'Additional local search domains',
+  'ui.local_search_domains_help':
+    'Separate with commas or spaces. Only the primary search domain is included in client configurations.',
+  'ui.outbound_vpn': 'Outbound VPN',
+  'ui.outbound_vpn_configured': 'Configured',
+  'ui.outbound_vpn_config': 'WireGuard configuration',
+  'ui.outbound_vpn_help':
+    'Paste a WireGuard configuration with a default route. Leave blank to keep the saved configuration. Private keys are not displayed again.',
+  'ui.outbound_vpn_remove': 'Remove saved outbound VPN',
   'ui.template_path_spaced': ' Template path: ',
   'ui.type_spaced': ' Type ',
   'ui.windows_startup_runs_write_spaced': ' Windows startup runs write ',
