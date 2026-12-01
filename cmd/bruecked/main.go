@@ -45,17 +45,22 @@ func main() {
 
 	wg := bruecke.NewScriptWireGuard(cfg, logger)
 	if cfg.ApplyWireGuard {
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		interfaceSettings, err := bruecke.DomainInterfaceSettings(roots.Domains(), seedSettings)
+		domains := roots.Domains()
+		clients := store.Clients()
+		interfaceSettings, err := bruecke.DomainInterfaceSettings(domains, seedSettings)
 		if err != nil {
-			cancel()
 			logger.Fatalf("wireguard domain settings: %v", err)
 		}
+		if err := bruecke.ValidateClientDomainAddresses(domains, clients); err != nil {
+			logger.Fatalf("wireguard domain isolation: %v", err)
+		}
+
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		if err := wg.Configure(ctx, interfaceSettings); err != nil {
 			cancel()
 			logger.Fatalf("wireguard configure: %v", err)
 		}
-		if err := wg.Sync(ctx, store.Clients()); err != nil {
+		if err := wg.Sync(ctx, clients); err != nil {
 			cancel()
 			logger.Fatalf("wireguard sync: %v", err)
 		}

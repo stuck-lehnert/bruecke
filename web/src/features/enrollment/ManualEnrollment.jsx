@@ -6,6 +6,7 @@ import { Modal } from '../../layout.jsx'
 import { SelectField } from '../../select.jsx'
 import { Button, Input, TextArea } from '../../components/forms.jsx'
 import { ExpandableRow, Pill, PillList } from '../../components/details.jsx'
+import { WireGuardQR } from './WireGuardQR.jsx'
 
 export function ManualEnrollment({ domains, onEnroll, onError }) {
   const [hostname, setHostname] = useState('')
@@ -15,6 +16,7 @@ export function ManualEnrollment({ domains, onEnroll, onError }) {
   const [busy, setBusy] = useState(false)
   const [modalOpen, setModalOpen] = useState(false)
   const [configOpen, setConfigOpen] = useState(false)
+  const [qrOpen, setQROpen] = useState(false)
 
   useEffect(() => {
     if (!domainID && domains.length > 0) setDomainID(domains[0].id)
@@ -32,6 +34,7 @@ export function ManualEnrollment({ domains, onEnroll, onError }) {
       })
       setResult(data)
       setConfigOpen(false)
+      setQROpen(false)
       setHostname('')
       setModalOpen(false)
       if (data.client) onEnroll(data.client)
@@ -89,6 +92,11 @@ export function ManualEnrollment({ domains, onEnroll, onError }) {
               <Button className="ghost" onClick={downloadConfig}>
                 {t('ui.download')}
               </Button>
+              {result.config && (
+                <Button className="ghost" aria-haspopup="dialog" onClick={() => setQROpen(true)}>
+                  {t('ui.show_qr_code')}
+                </Button>
+              )}
             </>
           }
         >
@@ -101,6 +109,9 @@ export function ManualEnrollment({ domains, onEnroll, onError }) {
         </ExpandableRow>
       )}
       {!result && <p className="empty">{t('ui.no_manual_config_issued_in_this_session')}</p>}
+      <Modal title={t('ui.wireguard_qr_code')} open={qrOpen} onClose={() => setQROpen(false)}>
+        {qrOpen && result?.config && <WireGuardQR config={result.config} />}
+      </Modal>
       <Modal
         title={t('ui.issue_manual_config')}
         open={modalOpen}

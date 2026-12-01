@@ -417,6 +417,15 @@ dd {
 .config-output {
   width: 100%;
 }
+.wireguard-qr {
+  display: grid;
+  gap: 12px;
+}
+.wireguard-qr-image {
+  width: 100%;
+  max-width: 24rem;
+  justify-self: center;
+}
 .ssh-enrollment {
   margin-top: 16px;
 }

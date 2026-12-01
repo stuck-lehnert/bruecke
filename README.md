@@ -84,7 +84,17 @@ The admin UI lets you:
 - Grant access to remote subnets by computer or by group. Built-in all-computer and domain groups are available alongside custom groups.
 - Inspect uploaded bootstrap logs and seven days of VPN decisions, including the network evidence behind each decision.
 
+After issuing a manual WireGuard configuration, you can download the `.conf` file or choose **Show QR code** and scan it in the WireGuard app. The code is generated locally in the browser and contains the same private key as the download. Treat both as confidential.
+
 Remote subnets use uploaded `.ovpn` or `.apc` configurations. bruecke runs an OpenVPN client for each enabled remote subnet and manages forwarding and access rules on the server. With the default full-tunnel configuration, clients already route that traffic through bruecke. For split tunneling, include routes that cover the remote destinations.
+
+### Domain isolation
+
+bruecke blocks direct WireGuard traffic between domains on the server, for both IPv4 and IPv6. Clients can still communicate within their own domain, and internet access and remote-subnet grants continue to follow their existing settings. The isolation applies to traffic through bruecke, not to paths outside the VPN, such as a shared local network.
+
+With `BRUECKE_APPLY_WG=true` (the default), bruecke installs the isolation rules before bringing up WireGuard. If its per-interface table already exists after a restart or reconfiguration, bruecke replaces it atomically without changing other firewall tables. The container includes `nft`; native installations need `nftables` and permission to configure it in the WireGuard network namespace. If WireGuard is managed externally (`BRUECKE_APPLY_WG=false`), its operator must enforce domain isolation.
+
+For an existing managed container, rebuild and replace it with `scripts/relaunch`. If the WireGuard interface survives a daemon restart (for example, on a native installation), take it down before upgrading so the old tunnel does not remain active if setup fails. Setup stops if it cannot install the firewall, if stored domain pools overlap, or if client addresses do not belong to their assigned domain. Clients with valid assignments keep their existing configurations.
 
 ## Deployment options
 

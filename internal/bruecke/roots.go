@@ -314,7 +314,6 @@ func (s *RootStore) addDomainLocked(name, pemData string, dns []string, searchDo
 		name = "Domain"
 	}
 	poolIndex := s.nextPool
-	s.nextPool++
 	settings, err := generatedDomainSettings(s.seed, poolIndex, dns, searchDomain)
 	if err != nil {
 		return Domain{}, err
@@ -335,7 +334,21 @@ func (s *RootStore) addDomainLocked(name, pemData string, dns []string, searchDo
 		domain.Certificate = &cert
 		domain.AutoEnrollEnabled = autoEnroll
 	}
+	if _, exists := s.state.Domains[domain.ID]; exists {
+		return Domain{}, fmt.Errorf("a domain with ID %s already exists", domain.ID)
+	}
+
+	domains := make([]Domain, 0, len(s.state.Domains)+1)
+	for _, existing := range s.state.Domains {
+		domains = append(domains, existing)
+	}
+	domains = append(domains, domain)
+	if _, err := domainInterfaceSettings(domains, s.seed); err != nil {
+		return Domain{}, err
+	}
+
 	s.state.Domains[domain.ID] = domain
+	s.nextPool++
 	return domain, nil
 }
 
@@ -525,14 +538,15 @@ func generatedDomainSettings(seed VPNSettings, index int, dns []string, searchDo
 }
 
 func domainInterfaceSettings(domains []Domain, fallback VPNSettings) (VPNSettings, error) {
-	settings := []VPNSettings{}
+	if len(domains) == 0 {
+		return fallback, nil
+	}
+
+	settings := make([]VPNSettings, 0, len(domains))
 	for _, domain := range domains {
 		settings = append(settings, domain.VPNSettings())
 	}
-	if len(settings) == 0 {
-		settings = append(settings, fallback)
-	}
-	return combineInterfaceSettings(settings), nil
+	return combineInterfaceSettings(settings)
 }
 
 func DomainInterfaceSettings(domains []Domain, fallback VPNSettings) (VPNSettings, error) {

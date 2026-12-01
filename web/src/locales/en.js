@@ -253,6 +253,7 @@ export default {
   'ui.short_operator_notes_for_domain_enrollment': 'Short operator notes for domain enrollment.',
   'ui.show_all': 'Show all',
   'ui.show_all_runs': 'Show all runs',
+  'ui.show_qr_code': 'Show QR code',
   'ui.showing': 'Showing',
   'ui.showing_spaced': 'Showing ',
   'ui.sign_in': 'Sign in',
@@ -273,6 +274,13 @@ export default {
   'ui.wi_fi': 'Wi-Fi',
   'ui.wiki': 'Wiki',
   'ui.windows_startup_runs_write': 'Windows startup runs write',
+  'ui.wireguard_qr_code': 'WireGuard QR code',
+  'ui.wireguard_qr_instructions':
+    'In the WireGuard app, choose “Create from QR code” and scan this code.',
+  'ui.wireguard_qr_private_key_warning':
+    'The QR code contains the private key. Keep it as confidential as the configuration file.',
+  'ui.wireguard_qr_unavailable':
+    'The QR code could not be generated. Download the configuration file instead.',
   'ui.wireguard_status_unavailable': 'WireGuard status unavailable:',
   'ui.wireguard_status_unavailable_spaced': 'WireGuard status unavailable: ',
   'ui.working': 'Working...',

@@ -19,6 +19,7 @@
     "react": "latest",
     "react-dom": "latest",
     "tailwindcss": "^4.3.3",
+    "uqr": "^0.1.3",
     "vite": "latest"
   },
   "devDependencies": {
@@ -26,6 +27,7 @@
     "eslint": "9.39.1",
     "eslint-plugin-react": "7.37.5",
     "globals": "16.5.0",
+    "jsqr": "^1.4.0",
     "prettier": "3.6.2"
   }
 }

@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# The guest kernel need not support WireGuard: route simulated peers through
+# one test interface, as the real router does with decrypted packets on wg0.
+if [[ ${1:-} != isolated ]]; then
+	exec unshare -Urn bash "$0" isolated "$1"
+fi
+
+table=$2
+rules=$(cat)
+router_ns=$(readlink /proc/self/ns/net)
+peers=()
+trap 'for peer in "${peers[@]}"; do kill "$peer" 2>/dev/null || true; done' EXIT
+
+in_peer() {
+	local peer=$1
+	shift
+	nsenter --net="/proc/$peer/ns/net" -- "$@"
+}
+
+make_peer() {
+	local link=$1 ipv4=$2 ipv6=$3 gateway4=$4 gateway6=$5
+	unshare -n sleep infinity &
+	peer=$!
+	peers+=("$peer")
+
+	local ns
+	for ((i = 0; i < 100; i++)); do
+		ns=$(readlink "/proc/$peer/ns/net")
+		[[ $ns != "$router_ns" ]] && break
+		sleep 0.02
+	done
+	[[ $ns != "$router_ns" ]]
+
+	ip link add "$link" type veth peer name eth0 netns "$peer"
+	ip link set "$link" up
+	in_peer "$peer" ip link set eth0 up
+	in_peer "$peer" ip addr add "$ipv4/32" dev eth0
+	in_peer "$peer" ip addr add "$ipv6/128" dev eth0 nodad
+	in_peer "$peer" ip route add default via "$gateway4" dev eth0 onlink
+	in_peer "$peer" ip -6 route add default via "$gateway6" dev eth0 onlink
+}
+
+reaches() {
+	in_peer "$1" ping -n -c 1 -W 1 "$2"
+}
+
+blocked() {
+	local status=0
+	reaches "$@" || status=$?
+	if [[ $status != 1 ]]; then
+		echo "expected packets to $2 to be dropped, ping exited $status" >&2
+		exit 1
+	fi
+}
+
+sysctl -qw net.ipv4.ip_forward=1 net.ipv6.conf.all.forwarding=1
+# Do not let same-interface ICMP redirects enable a layer-2 shortcut in the test.
+sysctl -qw net.ipv4.conf.all.send_redirects=0 net.ipv4.conf.default.send_redirects=0
+# Disable DAD in this isolated topology so link-local addresses are ready for NDP.
+sysctl -qw net.ipv6.conf.default.accept_dad=0
+ip link add wg-test type bridge mcast_snooping 0
+ip link set wg-test up
+ip addr add 10.77.0.1/24 dev wg-test
+ip addr add 10.77.1.1/24 dev wg-test
+ip addr add fd77::1/64 dev wg-test nodad
+ip addr add fd77:1::1/64 dev wg-test nodad
+
+make_peer vpn-a 10.77.0.2 fd77::2 10.77.0.1 fd77::1
+a=$peer
+make_peer vpn-a2 10.77.0.3 fd77::3 10.77.0.1 fd77::1
+make_peer vpn-b 10.77.1.2 fd77:1::2 10.77.1.1 fd77:1::1
+b=$peer
+for link in vpn-a vpn-a2 vpn-b; do
+	ip link set "$link" master wg-test
+done
+
+make_peer outside 192.0.2.2 2001:db8::2 192.0.2.1 2001:db8::1
+ip addr add 192.0.2.1/24 dev outside
+ip addr add 2001:db8::1/64 dev outside nodad
+
+# Confirm the routes work in both directions without the filter.
+reaches "$a" 10.77.1.2
+reaches "$a" fd77:1::2
+reaches "$b" 10.77.0.2
+reaches "$b" fd77::2
+reaches "$a" 10.77.1.1
+reaches "$a" fd77:1::1
+
+# On a fresh install no isolation table exists yet.
+nft -f - <<< "$rules"
+
+# Simulate stale configuration left behind across a restart. Reloading must
+# both succeed and remove obsolete chains without touching other tables.
+nft add chain inet "$table" obsolete_chain
+nft add table inet unrelated_firewall
+nft -f - <<< "$rules"
+installed=$(nft list table inet "$table")
+if [[ $installed == *obsolete_chain* ]]; then
+	echo 'reinstall left the obsolete chain in the isolation table' >&2
+	exit 1
+fi
+nft list table inet unrelated_firewall >/dev/null
+
+blocked "$a" 10.77.1.2
+blocked "$a" fd77:1::2
+blocked "$b" 10.77.0.2
+blocked "$b" fd77::2
+blocked "$a" 10.77.1.1
+blocked "$a" fd77:1::1
+
+reaches "$a" 10.77.0.3
+reaches "$a" fd77::3
+reaches "$a" 10.77.0.1
+reaches "$a" fd77::1
+reaches "$a" 192.0.2.2
+reaches "$a" 2001:db8::2

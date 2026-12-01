@@ -239,6 +239,7 @@ export default {
   'ui.short_operator_notes_for_domain_enrollment': 'Kurzanleitung zur Domänenregistrierung.',
   'ui.show_all': 'Alle anzeigen',
   'ui.show_all_runs': 'Alle Läufe anzeigen',
+  'ui.show_qr_code': 'QR-Code anzeigen',
   'ui.showing': 'Anzeige:',
   'ui.showing_spaced': 'Anzeige: ',
   'ui.sign_in': 'Anmelden',
@@ -259,6 +260,13 @@ export default {
   'ui.wi_fi': 'WLAN',
   'ui.wiki': 'Anleitung',
   'ui.windows_startup_runs_write': 'Windows-Startskripte schreiben nach',
+  'ui.wireguard_qr_code': 'WireGuard-QR-Code',
+  'ui.wireguard_qr_instructions':
+    'Wähle in der WireGuard-App „Tunnel aus QR-Code erstellen“ und scanne diesen Code.',
+  'ui.wireguard_qr_private_key_warning':
+    'Der QR-Code enthält den privaten Schlüssel. Behandle ihn genauso vertraulich wie die Konfigurationsdatei.',
+  'ui.wireguard_qr_unavailable':
+    'Der QR-Code konnte nicht erstellt werden. Lade stattdessen die Konfigurationsdatei herunter.',
   'ui.wireguard_status_unavailable': 'WireGuard-Status nicht verfügbar:',
   'ui.wireguard_status_unavailable_spaced': 'WireGuard-Status nicht verfügbar: ',
   'ui.working': 'Wird ausgeführt…',

@@ -218,39 +218,38 @@ func copyVPNSettings(settings VPNSettings) VPNSettings {
 	}
 }
 
-func combineInterfaceSettings(settings []VPNSettings) VPNSettings {
+func combineInterfaceSettings(settings []VPNSettings) (VPNSettings, error) {
 	if len(settings) == 0 {
-		return VPNSettings{}
+		return VPNSettings{}, fmt.Errorf("no WireGuard domain settings")
 	}
+
 	combined := copyVPNSettings(settings[0])
-	seenAddress := map[string]struct{}{}
-	seenV4 := map[string]struct{}{}
-	seenV6 := map[string]struct{}{}
+	combined.AddressCIDRs = nil
+	combined.ClientIPv4CIDRs = nil
+	combined.ClientIPv6CIDRs = nil
+
 	for _, item := range settings {
 		network, serverIP, ipv6Network, ipv6ServerIP, err := item.Pools()
 		if err != nil {
-			continue
+			return VPNSettings{}, err
 		}
-		addressV4 := fmt.Sprintf("%s/%d", serverIP, network.Bits())
-		addressV6 := fmt.Sprintf("%s/%d", ipv6ServerIP, ipv6Network.Bits())
-		if _, ok := seenAddress[addressV4]; !ok {
-			combined.AddressCIDRs = append(combined.AddressCIDRs, addressV4)
-			seenAddress[addressV4] = struct{}{}
-		}
-		if _, ok := seenAddress[addressV6]; !ok {
-			combined.AddressCIDRs = append(combined.AddressCIDRs, addressV6)
-			seenAddress[addressV6] = struct{}{}
-		}
-		if _, ok := seenV4[network.String()]; !ok {
-			combined.ClientIPv4CIDRs = append(combined.ClientIPv4CIDRs, network.String())
-			seenV4[network.String()] = struct{}{}
-		}
-		if _, ok := seenV6[ipv6Network.String()]; !ok {
-			combined.ClientIPv6CIDRs = append(combined.ClientIPv6CIDRs, ipv6Network.String())
-			seenV6[ipv6Network.String()] = struct{}{}
-		}
+		combined.AddressCIDRs = append(combined.AddressCIDRs,
+			netip.PrefixFrom(serverIP, network.Bits()).String(),
+			netip.PrefixFrom(ipv6ServerIP, ipv6Network.Bits()).String(),
+		)
+		combined.ClientIPv4CIDRs = append(combined.ClientIPv4CIDRs, network.String())
+		combined.ClientIPv6CIDRs = append(combined.ClientIPv6CIDRs, ipv6Network.String())
 	}
-	return combined
+
+	// Identical pools must not be deduplicated: the firewall would no longer
+	// be able to distinguish the domains that use them.
+	if err := validateWireGuardDomainPools(combined.ClientIPv4CIDRs, false); err != nil {
+		return VPNSettings{}, err
+	}
+	if err := validateWireGuardDomainPools(combined.ClientIPv6CIDRs, true); err != nil {
+		return VPNSettings{}, err
+	}
+	return combined, nil
 }
 
 func (s VPNSettings) Pool() (netip.Prefix, netip.Addr, error) {

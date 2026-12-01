@@ -16,7 +16,7 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/bruecke
 
 FROM alpine:3.20
 
-RUN apk add --no-cache ca-certificates iproute2 iptables openvpn wireguard-tools
+RUN apk add --no-cache ca-certificates iproute2 iptables nftables openvpn wireguard-tools
 COPY --from=build /out/bruecked /usr/local/bin/bruecked
 COPY --from=web /web/dist /usr/local/share/bruecke/web
 COPY scripts/bruecke-wg-apply-peer /usr/local/bin/bruecke-wg-apply-peer

@@ -40,6 +40,10 @@ func (w *ScriptWireGuard) Configure(ctx context.Context, settings VPNSettings) e
 	if err != nil {
 		return err
 	}
+	if err := installWireGuardDomainIsolation(ctx, w.cfg.WGInterface, networks, ipv6Networks); err != nil {
+		return err
+	}
+
 	if err := w.run(ctx, w.cfg.WGUpScript, w.cfg.WGInterface, addressCIDRs, strconv.Itoa(w.cfg.WGListenPort), w.cfg.WGPrivateKeyFile, w.cfg.WGOutboundInterface, strings.Join(networks, ","), strings.Join(ipv6Networks, ",")); err != nil {
 		return err
 	}
