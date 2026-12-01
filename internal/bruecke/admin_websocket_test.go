@@ -19,6 +19,9 @@ type testWireGuard struct {
 }
 
 func (w testWireGuard) Configure(context.Context, VPNSettings) error { return nil }
+func (w testWireGuard) ApplyDomainAccess(context.Context, VPNSettings, []Domain, []Client) error {
+	return nil
+}
 func (w testWireGuard) Reconfigure(context.Context, VPNSettings, VPNSettings, []Client) error {
 	return nil
 }

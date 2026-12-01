@@ -15,6 +15,7 @@ import { Notice } from '../../components/Notice.jsx'
 import { ActionMenu } from '../../components/ActionMenu.jsx'
 import { DomainForm } from './DomainForm.jsx'
 import { DomainEditModal } from './DomainEditModal.jsx'
+import { DomainAccessModal } from './DomainAccessModal.jsx'
 import {
   createEmptyDraft,
   domainLocalNetworks,
@@ -26,6 +27,7 @@ import {
 export function DomainsPanel({
   domains,
   clients,
+  groups,
   busyDomain,
   setBusyDomain,
   onChange,
@@ -34,6 +36,7 @@ export function DomainsPanel({
 }) {
   const [createOpen, setCreateOpen] = useState(false)
   const [editingDomain, setEditingDomain] = useState(null)
+  const [sharingDomain, setSharingDomain] = useState(null)
   const [renamingDomain, setRenamingDomain] = useState(null)
   const [renameValue, setRenameValue] = useState('')
   const [deletingDomain, setDeletingDomain] = useState(null)
@@ -41,6 +44,23 @@ export function DomainsPanel({
   const [deleteError, setDeleteError] = useState('')
   const [expandedID, setExpandedID] = useState('')
   const [draft, setDraft] = useState(createEmptyDraft)
+
+  const saveAccess = async (domain, access) => {
+    setBusyDomain(domain.id)
+    onError('')
+    try {
+      const updated = await api(`/api/admin/domains/${encodeURIComponent(domain.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ access }),
+      })
+      onChange((current) => current.map((item) => (item.id === updated.id ? updated : item)))
+      setSharingDomain(null)
+    } catch (err) {
+      onError(err.message)
+    } finally {
+      setBusyDomain('')
+    }
+  }
 
   const updateDraft = (field, value) => setDraft((current) => ({ ...current, [field]: value }))
   const create = async (event) => {
@@ -161,6 +181,8 @@ export function DomainsPanel({
               'domain is used by a group; remove the assignment first': 'domain.blocked_group',
               'domain is used by a remote subnet; remove the assignment first':
                 'domain.blocked_remote',
+              'domain is used by a domain access rule; remove the assignment first':
+                'domain.blocked_access',
             }[err.message.trim()] || 'domain.delete_failed',
           ),
         )
@@ -198,6 +220,11 @@ export function DomainsPanel({
         {domains.map((domain) => {
           const expanded = expandedID === domain.id
           const localNetworks = domainLocalNetworks(domain)
+          const access = domain.access || {}
+          const grants =
+            (access.domain_ids?.length || 0) +
+            (access.group_ids?.length || 0) +
+            (access.client_ids?.length || 0)
           return (
             <ExpandableRow
               key={domain.id}
@@ -206,6 +233,9 @@ export function DomainsPanel({
               onExpandedChange={(open) => setExpandedID(open ? domain.id : '')}
               meta={
                 <PillList>
+                  <Pill>
+                    {grants ? t('ui.grants', { count: grants }) : t('domain.access_none')}
+                  </Pill>
                   <Pill>{tr(domain.certificate ? 'CA present' : 'manual only')}</Pill>
                   {domain.search_domain && (
                     <Pill>
@@ -234,6 +264,11 @@ export function DomainsPanel({
                   <ActionMenu
                     label={tr(`Actions for ${domain.name}`)}
                     items={[
+                      {
+                        label: t('domain.access_edit'),
+                        disabled: busyDomain === domain.id,
+                        onAction: () => setSharingDomain(domain),
+                      },
                       {
                         label: t('ui.rename_domain'),
                         disabled: busyDomain === domain.id,
@@ -398,6 +433,17 @@ export function DomainsPanel({
           </div>
         </form>
       </Modal>
+      {sharingDomain && (
+        <DomainAccessModal
+          domain={sharingDomain}
+          domains={domains}
+          clients={clients}
+          groups={groups}
+          busy={busyDomain === sharingDomain.id}
+          onClose={() => setSharingDomain(null)}
+          onSave={saveAccess}
+        />
+      )}
       <DomainEditModal
         domain={editingDomain}
         busy={busyDomain === editingDomain?.id}

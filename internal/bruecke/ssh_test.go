@@ -468,6 +468,21 @@ func TestSSHDestinationIsolationAndAssignments(t *testing.T) {
 			t.Errorf("broad route bypassed isolation for %s", ip)
 		}
 	}
+
+	access := DomainAccess{ClientIDs: []string{client.ID}}
+	if _, err := f.roots.UpdateDomain(other.ID, DomainPatch{Access: &access}); err != nil {
+		t.Fatal(err)
+	}
+	if !allowed(foreign.IP) || !allowed(foreign.IPv6) || allowed(other.WGServerIP) || allowed(other.WGIPv6ServerIP) {
+		t.Fatal("domain sharing did not expose only the foreign VPN peer")
+	}
+	if _, err := f.roots.UpdateDomain(other.ID, DomainPatch{Access: &DomainAccess{}}); err != nil {
+		t.Fatal(err)
+	}
+	if allowed(foreign.IP) || allowed(foreign.IPv6) {
+		t.Fatal("revoked domain still accessible via SSH")
+	}
+
 	if _, err := f.store.SetClientEnabled(context.Background(), peer.ID, false, nil); err != nil {
 		t.Fatal(err)
 	}

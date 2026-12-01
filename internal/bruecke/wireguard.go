@@ -13,6 +13,7 @@ import (
 type WireGuard interface {
 	Configure(ctx context.Context, settings VPNSettings) error
 	Reconfigure(ctx context.Context, previous, next VPNSettings, clients []Client) error
+	ApplyDomainAccess(ctx context.Context, settings VPNSettings, domains []Domain, clients []Client) error
 	RotatePeer(ctx context.Context, oldPublicKey, newPublicKey, allowedIP string, enabled bool) error
 	SetPeer(ctx context.Context, publicKey, allowedIP string, enabled bool) error
 	Sync(ctx context.Context, clients []Client) error
@@ -66,6 +67,31 @@ func (w *ScriptWireGuard) Reconfigure(ctx context.Context, previous, next VPNSet
 		}
 	}
 	return w.Sync(ctx, clients)
+}
+
+func (w *ScriptWireGuard) ApplyDomainAccess(ctx context.Context, settings VPNSettings, domains []Domain, clients []Client) error {
+	if !w.cfg.ApplyWireGuard {
+		return nil
+	}
+	_, ipv4, ipv6, err := wireGuardInterfaceSettings(settings)
+	if err != nil {
+		return err
+	}
+	grants, err := wireGuardDomainGrants(domains, clients)
+	if err == nil {
+		err = installWireGuardDomainIsolation(ctx, w.cfg.WGInterface, ipv4, ipv6, grants...)
+	}
+	if err == nil {
+		return nil
+	}
+
+	// Restore isolation on failure rather than leave obsolete exceptions active.
+	fallback, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if fallbackErr := installWireGuardDomainIsolation(fallback, w.cfg.WGInterface, ipv4, ipv6); fallbackErr != nil {
+		return fmt.Errorf("apply domain access: %w (could not restore isolation: %v)", err, fallbackErr)
+	}
+	return err
 }
 
 func (w *ScriptWireGuard) RotatePeer(ctx context.Context, oldPublicKey, newPublicKey, allowedIP string, enabled bool) error {

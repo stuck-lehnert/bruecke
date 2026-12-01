@@ -418,19 +418,28 @@ func (s *SSHServer) allowed(client Client, target netip.Addr) bool {
 			}
 		}
 	}
-	for _, domain := range s.roots.Domains() {
+	domains := s.roots.Domains()
+	for _, domain := range domains {
 		if target.String() == domain.WGServerIP || target.String() == domain.WGIPv6ServerIP {
 			return false
 		}
 	}
 	for _, peer := range s.clients.Clients() {
 		if target.String() == peer.IP || target.String() == peer.IPv6 {
-			return peer.DomainID == client.DomainID && !peer.Disabled && peer.Type != "ssh"
+			if peer.Disabled || peer.Type == "ssh" {
+				return false
+			}
+			for _, domain := range domains {
+				if domain.ID == peer.DomainID {
+					return domain.ID == client.DomainID || domain.sharedWith(client)
+				}
+			}
+			return false
 		}
 	}
 	// A broad remote route must not bypass domain isolation or grant access to
 	// unallocated VPN addresses.
-	for _, domain := range s.roots.Domains() {
+	for _, domain := range domains {
 		for _, cidr := range []string{domain.WGCIDR, domain.WGIPv6CIDR} {
 			if prefix, err := netip.ParsePrefix(cidr); err == nil && prefix.Contains(target) {
 				return false

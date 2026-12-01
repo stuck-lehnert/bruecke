@@ -164,6 +164,7 @@ export function Dashboard({ onLogout }) {
             clients={clients}
             onChange={setGroups}
             onClientsReload={loadClients}
+            onAdminConfigReload={loadAdminConfig}
             onError={setError}
           />
         </section>
@@ -173,6 +174,7 @@ export function Dashboard({ onLogout }) {
           <DomainsPanel
             domains={domains}
             clients={clients}
+            groups={groups}
             busyDomain={busyDomain}
             setBusyDomain={setBusyDomain}
             onChange={setDomains}

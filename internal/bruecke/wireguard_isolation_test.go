@@ -2,6 +2,7 @@ package bruecke
 
 import (
 	"context"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -118,16 +119,39 @@ func TestWireGuardDomainIsolationIntegration(t *testing.T) {
 	}
 
 	const iface = "wg-test"
-	rules, err := wireGuardDomainIsolationRules(iface, []string{"10.77.0.0/24", "10.77.1.0/24"}, []string{"fd77::/64", "fd77:1::/64"})
+	ipv4 := []string{"10.77.0.0/24", "10.77.1.0/24"}
+	ipv6 := []string{"fd77::/64", "fd77:1::/64"}
+	rules, err := wireGuardDomainIsolationRules(iface, ipv4, ipv6)
 	if err != nil {
 		t.Fatal(err)
+	}
+	shared, err := wireGuardDomainIsolationRules(iface, ipv4, ipv6,
+		wireGuardDomainGrant{source: netip.MustParseAddr("10.77.0.2"), target: netip.MustParsePrefix(ipv4[1])},
+		wireGuardDomainGrant{source: netip.MustParseAddr("fd77::2"), target: netip.MustParsePrefix(ipv6[1])},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reversed, err := wireGuardDomainIsolationRules(iface, ipv4, ipv6,
+		wireGuardDomainGrant{source: netip.MustParseAddr("10.77.1.2"), target: netip.MustParsePrefix(ipv4[0])},
+		wireGuardDomainGrant{source: netip.MustParseAddr("fd77:1::2"), target: netip.MustParsePrefix(ipv6[0])},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fixtureDir := t.TempDir()
+	fixtures := map[string]string{"isolated.nft": rules, "shared.nft": shared, "reversed.nft": reversed}
+	for name, contents := range fixtures {
+		if err := os.WriteFile(filepath.Join(fixtureDir, name), []byte(contents), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	table := wireGuardDomainIsolationTableName(iface)
-	cmd := exec.CommandContext(ctx, "bash", "../../scripts/tests/wireguard-isolation.sh", table)
-	cmd.Stdin = strings.NewReader(rules)
+	cmd := exec.CommandContext(ctx, "bash", "../../scripts/tests/wireguard-isolation.sh", table, fixtureDir)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("packet forwarding test: %v\n%s", err, output)
 	}

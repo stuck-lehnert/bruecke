@@ -82,6 +82,7 @@ The admin UI lets you:
 - Create, rename, edit, and delete domains; set their CA certificate, DNS, search domain, and local-network profiles. Deleting a domain requires the admin password and removal of its enrolled computers and access grants.
 - See enrolled computers, connection status, certificate details, and assigned addresses. Disable, remove, or manually enroll a computer.
 - Grant access to remote subnets by computer or by group. Built-in all-computer and domain groups are available alongside custom groups.
+- Under **Domains → Access**, make a domain's VPN network available to selected devices, custom groups, or entire other domains.
 - Inspect uploaded bootstrap logs and seven days of VPN decisions, including the network evidence behind each decision.
 
 After issuing a manual WireGuard configuration, you can download the `.conf` file or choose **Show QR code** and scan it in the WireGuard app. The code is generated locally in the browser and contains the same private key as the download. Treat both as confidential.
@@ -90,9 +91,13 @@ Remote subnets use uploaded `.ovpn` or `.apc` configurations. bruecke runs an Op
 
 ### Domain isolation
 
-bruecke blocks direct WireGuard traffic between domains on the server, for both IPv4 and IPv6. Clients can still communicate within their own domain, and internet access and remote-subnet grants continue to follow their existing settings. The isolation applies to traffic through bruecke, not to paths outside the VPN, such as a shared local network.
+bruecke blocks direct WireGuard traffic between domains on the server by default, for both IPv4 and IPv6. Clients can still communicate within their own domain, and internet access and remote-subnet grants continue to follow their existing settings. The isolation applies to traffic through bruecke, not to paths outside the VPN, such as a shared local network.
 
-With `BRUECKE_APPLY_WG=true` (the default), bruecke installs the isolation rules before bringing up WireGuard. If its per-interface table already exists after a restart or reconfiguration, bruecke replaces it atomically without changing other firewall tables. The container includes `nft`; native installations need `nftables` and permission to configure it in the WireGuard network namespace. If WireGuard is managed externally (`BRUECKE_APPLY_WG=false`), its operator must enforce domain isolation.
+A domain access grant lets its selected devices or group/domain members initiate connections to VPN devices in the shared domain. Replies are allowed; initiating connections in the opposite direction requires a separate grant. Sharing does not expose the server's own addresses or the shared domain's local networks and remote subnets. Revoking a grant on the managed server also stops traffic for existing connections that no longer have permission.
+
+With the default full-tunnel configuration, no client changes are needed. For split tunneling, new configurations include the required VPN routes. If existing configurations lack those routes, update them on both the initiating and receiving WireGuard devices.
+
+With `BRUECKE_APPLY_WG=true` (the default), bruecke installs the isolation rules before bringing up WireGuard. If its per-interface table already exists after a restart or reconfiguration, bruecke replaces it atomically without changing other firewall tables. The container includes `nft`; native installations need `nftables` and permission to configure it in the WireGuard network namespace. If WireGuard is managed externally (`BRUECKE_APPLY_WG=false`), bruecke does not update the firewall. The operator must enforce both isolation and any access grants.
 
 For an existing managed container, rebuild and replace it with `scripts/relaunch`. If the WireGuard interface survives a daemon restart (for example, on a native installation), take it down before upgrading so the old tunnel does not remain active if setup fails. Setup stops if it cannot install the firewall, if stored domain pools overlap, or if client addresses do not belong to their assigned domain. Clients with valid assignments keep their existing configurations.
 

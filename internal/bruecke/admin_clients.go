@@ -117,14 +117,22 @@ func (s *Server) handleAdminClient(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if r.Method == http.MethodDelete {
+		s.domainPolicyMu.Lock()
+		defer s.domainPolicyMu.Unlock()
+
 		client, err := s.store.DeleteClient(r.Context(), id, func(client Client) error {
-			if client.Type == "ssh" {
-				return nil
+			if client.Type != "ssh" && s.wg != nil {
+				if err := s.wg.SetPeer(r.Context(), client.PublicKey, clientAllowedIPs(client), false); err != nil {
+					return err
+				}
 			}
-			if s.wg == nil {
-				return nil
+
+			// Client IDs can be reused on enrollment. Persist removal of direct
+			// grants before releasing the ID, even if the firewall reload fails.
+			if s.roots != nil {
+				return s.roots.RemoveDomainAccessReferences(client.ID, "")
 			}
-			return s.wg.SetPeer(r.Context(), client.PublicKey, clientAllowedIPs(client), false)
+			return nil
 		})
 		if err != nil {
 			if errors.Is(err, ErrClientNotFound) {
@@ -139,6 +147,9 @@ func (s *Server) handleAdminClient(w http.ResponseWriter, r *http.Request) {
 		}
 		if s.ssh != nil {
 			s.ssh.Disconnect(client.ID)
+		}
+		if !s.applyDomainAccess(w, r) {
+			return
 		}
 		if s.remote != nil {
 			if err := s.remote.RemoveClient(client.ID); err != nil {
@@ -162,6 +173,9 @@ func (s *Server) handleAdminClient(w http.ResponseWriter, r *http.Request) {
 	var client Client
 	var err error
 	if req.Enabled != nil {
+		s.domainPolicyMu.Lock()
+		defer s.domainPolicyMu.Unlock()
+
 		client, err = s.store.SetClientEnabled(r.Context(), id, *req.Enabled, func(client Client) error {
 			if client.Type == "ssh" {
 				return nil
@@ -185,6 +199,10 @@ func (s *Server) handleAdminClient(w http.ResponseWriter, r *http.Request) {
 	if s.ssh != nil {
 		s.ssh.Disconnect(client.ID)
 	}
+	if req.Enabled != nil && !s.applyDomainAccess(w, r) {
+		return
+	}
+
 	if req.RemoteSubnetIDs != nil {
 		remoteSubnetIDs := req.RemoteSubnetIDs
 		if s.remote != nil {

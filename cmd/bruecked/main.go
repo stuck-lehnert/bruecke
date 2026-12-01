@@ -64,6 +64,10 @@ func main() {
 			cancel()
 			logger.Fatalf("wireguard sync: %v", err)
 		}
+		if err := wg.ApplyDomainAccess(ctx, interfaceSettings, domains, clients); err != nil {
+			cancel()
+			logger.Fatalf("wireguard domain access: %v", err)
+		}
 		cancel()
 	}
 

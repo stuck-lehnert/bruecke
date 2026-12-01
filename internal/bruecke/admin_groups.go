@@ -49,6 +49,9 @@ func (s *Server) handleAdminGroup(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		s.domainPolicyMu.Lock()
+		defer s.domainPolicyMu.Unlock()
+
 		group, err := s.store.UpdateGroup(id, req.Name, req.ClientIDs, req.GroupIDs)
 		if err != nil {
 			if errors.Is(err, ErrGroupNotFound) {
@@ -58,11 +61,14 @@ func (s *Server) handleAdminGroup(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		if !s.applyRemoteRuntime(w, r) {
+		if !s.applyDomainAccess(w, r) || !s.applyRemoteRuntime(w, r) {
 			return
 		}
 		writeJSON(w, http.StatusOK, group)
 	case http.MethodDelete:
+		s.domainPolicyMu.Lock()
+		defer s.domainPolicyMu.Unlock()
+
 		if err := s.store.DeleteGroup(id); err != nil {
 			if errors.Is(err, ErrGroupNotFound) {
 				http.NotFound(w, r)
@@ -70,6 +76,15 @@ func (s *Server) handleAdminGroup(w http.ResponseWriter, r *http.Request) {
 			}
 			http.Error(w, "group delete failed", http.StatusInternalServerError)
 			return
+		}
+		if !s.applyDomainAccess(w, r) {
+			return
+		}
+		if s.roots != nil {
+			if err := s.roots.RemoveDomainAccessReferences("", id); err != nil {
+				http.Error(w, "domain access group cleanup failed", http.StatusInternalServerError)
+				return
+			}
 		}
 		if !s.applyRemoteRuntime(w, r) {
 			return

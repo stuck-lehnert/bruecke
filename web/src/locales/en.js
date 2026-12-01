@@ -359,6 +359,13 @@ export default {
   'domain.blocked_clients': 'Remove all enrolled computers in this domain first.',
   'domain.blocked_group': 'Remove this domain from custom groups first.',
   'domain.blocked_remote': 'Remove this domain from remote subnet access first.',
+  'domain.blocked_access': 'Remove this domain from other domains’ access rules first.',
+  'domain.access_title': 'Access to {{name}}',
+  'domain.access_edit': 'Manage access',
+  'domain.access_none': 'Not shared',
+  'domain.access_devices': 'Individual devices',
+  'domain.access_description':
+    'Allow selected devices, groups, or other domains to initiate connections to WireGuard peers in this domain. Without a grant, other domains cannot connect. Access in the opposite direction requires a separate grant. Split-tunnel peers may need updated routes.',
   'domain.delete_failed': 'The domain could not be deleted. Please refresh and try again.',
   'domain.deleting': 'Deleting...',
   'ssh.client_type': 'Client type',

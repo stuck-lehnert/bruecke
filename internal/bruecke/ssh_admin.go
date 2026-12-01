@@ -29,6 +29,9 @@ func (s *Server) handleAdminSSHClients(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	s.domainPolicyMu.Lock()
+	defer s.domainPolicyMu.Unlock()
+
 	domain, err := s.domain(req.DomainID)
 	if err != nil {
 		http.Error(w, "domain not found", http.StatusBadRequest)
@@ -52,6 +55,9 @@ func (s *Server) handleAdminSSHClients(w http.ResponseWriter, r *http.Request) {
 			s.logger.Printf("create SSH client: %v", err)
 		}
 		http.Error(w, "SSH client creation failed", http.StatusInternalServerError)
+		return
+	}
+	if !s.applyDomainAccess(w, r) {
 		return
 	}
 	if err := s.syncRemoteRuntime(r.Context()); err != nil {

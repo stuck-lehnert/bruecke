@@ -56,8 +56,8 @@ func ValidateClientDomainAddresses(domains []Domain, clients []Client) error {
 	return nil
 }
 
-func installWireGuardDomainIsolation(ctx context.Context, iface string, ipv4, ipv6 []string) error {
-	rules, err := wireGuardDomainIsolationRules(iface, ipv4, ipv6)
+func installWireGuardDomainIsolation(ctx context.Context, iface string, ipv4, ipv6 []string, grants ...wireGuardDomainGrant) error {
+	rules, err := wireGuardDomainIsolationRules(iface, ipv4, ipv6, grants...)
 	if err != nil {
 		return err
 	}
@@ -70,7 +70,40 @@ func installWireGuardDomainIsolation(ctx context.Context, iface string, ipv4, ip
 	return nil
 }
 
-func wireGuardDomainIsolationRules(iface string, ipv4, ipv6 []string) (string, error) {
+type wireGuardDomainGrant struct {
+	source netip.Addr
+	target netip.Prefix
+	ssh    bool
+}
+
+func wireGuardDomainGrants(domains []Domain, clients []Client) ([]wireGuardDomainGrant, error) {
+	if err := ValidateClientDomainAddresses(domains, clients); err != nil {
+		return nil, err
+	}
+
+	var grants []wireGuardDomainGrant
+	for _, domain := range domains {
+		ipv4, _, ipv6, _, err := domain.VPNSettings().Pools()
+		if err != nil {
+			return nil, err
+		}
+
+		for _, client := range clients {
+			if !domain.sharedWith(client) {
+				continue
+			}
+			ssh := client.Type == "ssh"
+			// These addresses were validated against the source domain above.
+			grants = append(grants, wireGuardDomainGrant{netip.MustParseAddr(client.IP), ipv4, ssh})
+			if client.IPv6 != "" {
+				grants = append(grants, wireGuardDomainGrant{netip.MustParseAddr(client.IPv6), ipv6, ssh})
+			}
+		}
+	}
+	return grants, nil
+}
+
+func wireGuardDomainIsolationRules(iface string, ipv4, ipv6 []string, grants ...wireGuardDomainGrant) (string, error) {
 	if !wireGuardInterfaceName.MatchString(iface) {
 		return "", fmt.Errorf("invalid WireGuard interface name %q", iface)
 	}
@@ -92,15 +125,38 @@ func wireGuardDomainIsolationRules(iface string, ipv4, ipv6 []string) (string, e
 	fmt.Fprintf(&rules, "table inet %s {\n", table)
 	fmt.Fprintf(&rules, `	chain input {
 		type filter hook input priority -10; policy accept;
+		iifname %[1]q jump ssh_replies
 		iifname %[1]q jump vpn_destination
 	}
 	chain forward {
 		type filter hook forward priority -10; policy accept;
+		iifname %[1]q oifname %[1]q jump domain_forward
 		iifname %[1]q jump vpn_destination
-		iifname %[1]q oifname %[1]q counter drop
 	}
-	chain vpn_destination {
 `, iface)
+
+	// Access grants only cover forwarded traffic, not services on the server.
+	// A grant the other way must not keep an existing flow alive after revocation.
+	rules.WriteString("\tchain domain_forward {\n")
+	for _, grant := range grants {
+		if !grant.ssh {
+			family := nftIPFamily(grant.source)
+			fmt.Fprintf(&rules, "\t\t%[1]s saddr %[2]s %[1]s daddr %[3]s ct direction original ct state { new, established, related } accept\n", family, grant.source, grant.target)
+			writeDomainReplyRule(&rules, grant)
+		}
+	}
+	// vpn_destination accepts only matching source/destination pools and drops
+	// traffic to all VPN pools otherwise. Drop unknown WG-to-WG destinations too.
+	rules.WriteString("\t\tjump vpn_destination\n\t\tcounter drop\n\t}\n")
+
+	rules.WriteString("\tchain ssh_replies {\n")
+	for _, grant := range grants {
+		if grant.ssh {
+			// The SSH proxy initiates local connections and checks access itself.
+			writeDomainReplyRule(&rules, grant)
+		}
+	}
+	rules.WriteString("\t}\n\tchain vpn_destination {\n")
 
 	// WireGuard validates the packet source against each peer's host routes.
 	// Same-domain accepts here do not override the host's other firewall chains.
@@ -118,6 +174,17 @@ func wireGuardDomainIsolationRules(iface string, ipv4, ipv6 []string) (string, e
 	}
 	rules.WriteString("\t}\n}\n")
 	return rules.String(), nil
+}
+
+func writeDomainReplyRule(rules *strings.Builder, grant wireGuardDomainGrant) {
+	fmt.Fprintf(rules, "\t\t%[1]s saddr %[2]s %[1]s daddr %[3]s ct direction reply ct state { established, related } accept\n", nftIPFamily(grant.source), grant.target, grant.source)
+}
+
+func nftIPFamily(addr netip.Addr) string {
+	if addr.Is6() {
+		return "ip6"
+	}
+	return "ip"
 }
 
 func wireGuardDomainIsolationTableName(iface string) string {

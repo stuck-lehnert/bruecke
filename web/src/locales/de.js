@@ -343,6 +343,13 @@ export default {
   'domain.blocked_clients': 'Entferne zuerst alle registrierten Geräte aus dieser Domäne.',
   'domain.blocked_group': 'Entferne die Domäne zuerst aus eigenen Gruppen.',
   'domain.blocked_remote': 'Entferne die Domäne zuerst aus den Zugriffsregeln der Remote-Netze.',
+  'domain.blocked_access': 'Entferne die Domäne zuerst aus den Freigaben anderer Domänen.',
+  'domain.access_title': 'Zugriff auf {{name}}',
+  'domain.access_edit': 'Zugriff verwalten',
+  'domain.access_none': 'Nicht freigegeben',
+  'domain.access_devices': 'Einzelne Geräte',
+  'domain.access_description':
+    'Ausgewählte Geräte, Gruppen oder andere Domänen dürfen Verbindungen zu WireGuard-Geräten dieser Domäne aufbauen. Ohne Freigabe bleiben andere Domänen getrennt. Für Verbindungen in Gegenrichtung ist eine eigene Freigabe nötig. Bei Split-Tunneling müssen eventuell die Routen angepasst werden.',
   'domain.delete_failed':
     'Die Domäne konnte nicht gelöscht werden. Lade die Ansicht neu und versuche es erneut.',
   'domain.deleting': 'Wird gelöscht…',

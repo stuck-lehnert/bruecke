@@ -7,7 +7,14 @@ import { Button, Input } from '../../components/forms.jsx'
 import { ConfirmModal } from '../../components/ConfirmModal.jsx'
 import { GroupEditor } from './GroupEditor.jsx'
 
-export function GroupsPanel({ groups, clients, onChange, onClientsReload, onError }) {
+export function GroupsPanel({
+  groups,
+  clients,
+  onChange,
+  onClientsReload,
+  onAdminConfigReload,
+  onError,
+}) {
   const [name, setName] = useState('')
   const [busyID, setBusyID] = useState('')
   const [createOpen, setCreateOpen] = useState(false)
@@ -64,8 +71,7 @@ export function GroupsPanel({ groups, clients, onChange, onClientsReload, onErro
     onError('')
     try {
       await api(`/api/admin/groups/${encodeURIComponent(group.id)}`, { method: 'DELETE' })
-      await reloadGroups()
-      await onClientsReload?.()
+      await Promise.all([onAdminConfigReload(), onClientsReload?.()])
       setGroupToRemove(null)
     } catch (err) {
       onError(err.message)

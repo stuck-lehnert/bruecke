@@ -4,11 +4,11 @@ set -euo pipefail
 # The guest kernel need not support WireGuard: route simulated peers through
 # one test interface, as the real router does with decrypted packets on wg0.
 if [[ ${1:-} != isolated ]]; then
-	exec unshare -Urn bash "$0" isolated "$1"
+	exec unshare -Urn bash "$0" isolated "$@"
 fi
 
 table=$2
-rules=$(cat)
+fixtures=$3
 router_ns=$(readlink /proc/self/ns/net)
 peers=()
 trap 'for peer in "${peers[@]}"; do kill "$peer" 2>/dev/null || true; done' EXIT
@@ -43,7 +43,9 @@ make_peer() {
 }
 
 reaches() {
-	in_peer "$1" ping -n -c 1 -W 1 "$2"
+	local peer=$1 target=$2
+	shift 2
+	in_peer "$peer" ping -n -c 1 -W 1 "$@" "$target"
 }
 
 blocked() {
@@ -70,6 +72,7 @@ ip addr add fd77:1::1/64 dev wg-test nodad
 make_peer vpn-a 10.77.0.2 fd77::2 10.77.0.1 fd77::1
 a=$peer
 make_peer vpn-a2 10.77.0.3 fd77::3 10.77.0.1 fd77::1
+a2=$peer
 make_peer vpn-b 10.77.1.2 fd77:1::2 10.77.1.1 fd77:1::1
 b=$peer
 for link in vpn-a vpn-a2 vpn-b; do
@@ -89,13 +92,13 @@ reaches "$a" 10.77.1.1
 reaches "$a" fd77:1::1
 
 # On a fresh install no isolation table exists yet.
-nft -f - <<< "$rules"
+nft -f "$fixtures/isolated.nft"
 
 # Simulate stale configuration left behind across a restart. Reloading must
 # both succeed and remove obsolete chains without touching other tables.
 nft add chain inet "$table" obsolete_chain
 nft add table inet unrelated_firewall
-nft -f - <<< "$rules"
+nft -f "$fixtures/isolated.nft"
 installed=$(nft list table inet "$table")
 if [[ $installed == *obsolete_chain* ]]; then
 	echo 'reinstall left the obsolete chain in the isolation table' >&2
@@ -116,3 +119,23 @@ reaches "$a" 10.77.0.1
 reaches "$a" fd77::1
 reaches "$a" 192.0.2.2
 reaches "$a" 2001:db8::2
+
+# Only the shared peer can start connections across the boundary; replies
+# return, but neither a different device nor the reverse direction can start.
+nft -f "$fixtures/shared.nft"
+reaches "$a" 10.77.1.2 -e 42007
+reaches "$a" fd77:1::2 -e 42007
+blocked "$a" 10.77.1.1
+blocked "$a" fd77:1::1
+blocked "$a2" 10.77.1.2
+blocked "$a2" fd77:1::2
+blocked "$b" 10.77.0.2
+blocked "$b" fd77::2
+
+# Reuse the flow identifiers to exercise revocation while the conntrack
+# entries are still alive. The opposite grant must not keep those flows open.
+nft -f "$fixtures/reversed.nft"
+blocked "$a" 10.77.1.2 -e 42007
+blocked "$a" fd77:1::2 -e 42007
+reaches "$b" 10.77.0.2
+reaches "$b" fd77::2

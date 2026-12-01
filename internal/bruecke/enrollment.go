@@ -231,6 +231,9 @@ func (s *Server) handleEnrollFinish(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) issueClientConfig(ctx context.Context, enrollment Enrollment, privateKey string) (Client, string, []DomainLocalNetwork, error) {
+	s.domainPolicyMu.Lock()
+	defer s.domainPolicyMu.Unlock()
+
 	domain, err := s.domain(enrollment.DomainID)
 	if err != nil {
 		return Client{}, "", nil, err
@@ -243,6 +246,9 @@ func (s *Server) issueClientConfig(ctx context.Context, enrollment Enrollment, p
 		return s.wg.RotatePeer(ctx, oldPublicKey, publicKey, allowedIP, enabled)
 	})
 	if err != nil {
+		return Client{}, "", nil, err
+	}
+	if err := s.syncDomainAccess(ctx); err != nil {
 		return Client{}, "", nil, err
 	}
 	if err := s.syncRemoteRuntime(ctx); err != nil {

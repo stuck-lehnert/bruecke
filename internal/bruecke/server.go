@@ -26,6 +26,7 @@ type Server struct {
 	logger               Logger
 	clock                Clock
 	keys                 WireGuardKeyGenerator
+	domainPolicyMu       sync.Mutex // Serializes membership and firewall changes.
 	bootstrapTokenMu     sync.Mutex
 	bootstrapToken       string
 	sessionsMu           sync.Mutex
@@ -176,7 +177,7 @@ func (s *Server) renderClientConfig(privateKey string, client Client) string {
 	fmt.Fprintf(&builder, "\n[Peer]\n")
 	fmt.Fprintf(&builder, "PublicKey = %s\n", s.cfg.WGServerPublicKey)
 	fmt.Fprintf(&builder, "Endpoint = %s\n", s.cfg.WGEndpoint)
-	fmt.Fprintf(&builder, "AllowedIPs = %s\n", s.cfg.WGClientAllowedIPs)
+	fmt.Fprintf(&builder, "AllowedIPs = %s\n", allowedIPsWithDomainAccess(s.cfg.WGClientAllowedIPs, s.domains(), s.domainPolicyClients(), client))
 	if s.cfg.WGPersistentKeepalive > 0 {
 		fmt.Fprintf(&builder, "PersistentKeepalive = %d\n", s.cfg.WGPersistentKeepalive)
 	}

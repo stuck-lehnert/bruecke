@@ -106,6 +106,7 @@ type adminUpdateDomainRequest struct {
 	LocalNetworks     *[]DomainLocalNetwork     `json:"local_networks,omitempty"`
 	LocalNetwork      *legacyDomainLocalNetwork `json:"local_network,omitempty"`
 	AutoEnrollEnabled *bool                     `json:"auto_enroll_enabled,omitempty"`
+	Access            *DomainAccess             `json:"access,omitempty"`
 }
 
 type adminDeleteDomainRequest struct {

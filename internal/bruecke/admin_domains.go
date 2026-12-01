@@ -21,6 +21,9 @@ func (s *Server) handleAdminDomains(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		s.domainPolicyMu.Lock()
+		defer s.domainPolicyMu.Unlock()
+
 		previous, err := s.currentInterfaceSettings()
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -62,10 +65,21 @@ func (s *Server) handleAdminDomain(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		s.domainPolicyMu.Lock()
+		defer s.domainPolicyMu.Unlock()
+
 		previous, err := s.currentInterfaceSettings()
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
+		}
+		if req.Access != nil {
+			access, err := s.validateDomainAccess(id, *req.Access)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			req.Access = &access
 		}
 		domain, err := s.roots.UpdateDomain(id, DomainPatch{
 			Name:              req.Name,
@@ -74,6 +88,7 @@ func (s *Server) handleAdminDomain(w http.ResponseWriter, r *http.Request) {
 			SearchDomain:      req.SearchDomain,
 			LocalNetworks:     req.domainLocalNetworks(),
 			AutoEnrollEnabled: req.AutoEnrollEnabled,
+			Access:            req.Access,
 		})
 		if err != nil {
 			if errors.Is(err, ErrDomainNotFound) {
@@ -105,6 +120,9 @@ func (s *Server) handleAdminDomain(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "invalid password", http.StatusUnauthorized)
 			return
 		}
+		s.domainPolicyMu.Lock()
+		defer s.domainPolicyMu.Unlock()
+
 		if _, err := s.roots.Domain(id); err != nil {
 			if errors.Is(err, ErrDomainNotFound) {
 				http.NotFound(w, r)
@@ -142,6 +160,10 @@ func (s *Server) handleAdminDomain(w http.ResponseWriter, r *http.Request) {
 		}
 		remaining := make([]Domain, 0)
 		for _, domain := range s.roots.Domains() {
+			if containsID(domain.Access.DomainIDs, id) {
+				http.Error(w, "domain is used by a domain access rule; remove the assignment first", http.StatusConflict)
+				return
+			}
 			if domain.ID != id {
 				remaining = append(remaining, domain)
 			}
@@ -166,6 +188,9 @@ func (s *Server) handleAdminDomain(w http.ResponseWriter, r *http.Request) {
 				if restoreErr := s.wg.Reconfigure(r.Context(), next, previous, clients); restoreErr != nil && s.logger != nil {
 					s.logger.Printf("wireguard domain delete rollback failed: %v", restoreErr)
 				}
+				if restoreErr := s.syncDomainAccess(r.Context()); restoreErr != nil && s.logger != nil {
+					s.logger.Printf("wireguard domain access rollback failed: %v", restoreErr)
+				}
 			}
 			if errors.Is(err, ErrDomainNotFound) {
 				http.NotFound(w, r)
@@ -174,7 +199,9 @@ func (s *Server) handleAdminDomain(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		w.WriteHeader(http.StatusNoContent)
+		if s.applyDomainAccess(w, r) {
+			w.WriteHeader(http.StatusNoContent)
+		}
 	default:
 		methodNotAllowed(w, http.MethodPatch+", "+http.MethodDelete)
 	}
@@ -199,5 +226,10 @@ func (s *Server) reconfigureInterface(ctx context.Context, previous VPNSettings)
 	if err != nil {
 		return err
 	}
-	return s.wg.Reconfigure(ctx, previous, next, s.store.Clients())
+	if !sameWireGuardInterfaceSettings(previous, next) {
+		if err := s.wg.Reconfigure(ctx, previous, next, s.domainPolicyClients()); err != nil {
+			return err
+		}
+	}
+	return s.syncDomainAccess(ctx)
 }

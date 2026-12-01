@@ -57,6 +57,7 @@ type RootRepository interface {
 	Domain(id string) (Domain, error)
 	AddDomain(name, pem string, dns []string, searchDomain string, localNetworks []DomainLocalNetwork, autoEnroll bool, now time.Time) (Domain, error)
 	UpdateDomain(id string, patch DomainPatch) (Domain, error)
+	RemoveDomainAccessReferences(clientID, groupID string) error
 	Delete(id string) error
 	VerifyClientCertificate(cert *x509.Certificate, chain []*x509.Certificate, now time.Time) (Domain, error)
 }

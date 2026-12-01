@@ -36,6 +36,7 @@ type Domain struct {
 	DNSServers        []string             `json:"dns_servers,omitempty"`
 	SearchDomain      string               `json:"search_domain,omitempty"`
 	LocalNetworks     []DomainLocalNetwork `json:"local_networks,omitempty"`
+	Access            DomainAccess         `json:"access"`
 	AutoEnrollEnabled bool                 `json:"auto_enroll_enabled"`
 	Certificate       *RootCertificate     `json:"certificate,omitempty"`
 	CreatedAt         time.Time            `json:"created_at"`
@@ -47,6 +48,7 @@ type DomainPatch struct {
 	DNSServers        *[]string
 	SearchDomain      *string
 	LocalNetworks     *[]DomainLocalNetwork
+	Access            *DomainAccess
 	AutoEnrollEnabled *bool
 	PEM               *string
 }
@@ -211,6 +213,15 @@ func (s *RootStore) UpdateDomain(id string, patch DomainPatch) (Domain, error) {
 			return Domain{}, err
 		}
 		domain.LocalNetworks = localNetworks
+	}
+	if patch.Access != nil {
+		access := patch.Access.normalized()
+		for _, sourceID := range access.DomainIDs {
+			if _, ok := s.state.Domains[sourceID]; !ok || sourceID == domain.ID {
+				return Domain{}, fmt.Errorf("invalid source domain %s", sourceID)
+			}
+		}
+		domain.Access = access
 	}
 	if patch.PEM != nil && strings.TrimSpace(*patch.PEM) != "" {
 		certs, err := certificatesFromPEM(strings.TrimSpace(*patch.PEM), domain.Name, s.nowUTC())
@@ -476,6 +487,7 @@ func rootDisplayName(root RootCertificate) string {
 func copyDomain(domain Domain) Domain {
 	domain.DNSServers = append([]string(nil), domain.DNSServers...)
 	domain.LocalNetworks = append([]DomainLocalNetwork(nil), domain.LocalNetworks...)
+	domain.Access = domain.Access.copy()
 	if domain.Certificate != nil {
 		cert := *domain.Certificate
 		domain.Certificate = &cert
