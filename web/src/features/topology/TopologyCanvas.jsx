@@ -1,6 +1,13 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { t } from '../../i18n.jsx'
-import { connectionPath, fitView, focusView, peerDisabled, zoomAt } from './topology.js'
+import {
+  connectionInputSide,
+  connectionPath,
+  fitView,
+  focusView,
+  peerDisabled,
+  zoomAt,
+} from './topology.js'
 import { changeConnection } from './connections.js'
 
 const icons = {
@@ -200,8 +207,8 @@ export function TopologyCanvas({
     setConnection({
       from: drag.from,
       to: target?.key,
-      x: target ? target.x : (event.clientX - rect.left - x) / scale,
-      y: target ? target.y + target.height / 2 : (event.clientY - rect.top - y) / scale,
+      x: (event.clientX - rect.left - x) / scale,
+      y: (event.clientY - rect.top - y) / scale,
     })
     return true
   }
@@ -359,9 +366,9 @@ export function TopologyCanvas({
             className="map-plane"
             style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}
           >
-            {map.columns.map(({ kind, x }) => (
-              <div key={kind} className="map-column" style={{ left: x, top: 24 }}>
-                {t(`map.column_${kind}`)}
+            {map.columns.map(({ kind, x, y, width, height }) => (
+              <div key={kind} className="map-column" style={{ left: x, top: y, width, height }}>
+                <span>{t(`map.column_${kind}`)}</span>
               </div>
             ))}
             {map.clusters.map(({ key, x, y, width, height }) => (
@@ -369,16 +376,17 @@ export function TopologyCanvas({
             ))}
             <svg className="map-connections" aria-hidden="true">
               <defs>
-                {['grant', 'inactive', 'egress'].map((kind) => (
+                {['grant', 'inactive', 'egress', 'membership'].map((kind) => (
                   <marker
                     id={`map-arrow-${kind}`}
                     key={kind}
                     viewBox="0 0 10 10"
-                    refX="9"
+                    refX="10"
                     refY="5"
-                    markerWidth="5"
-                    markerHeight="5"
-                    orient="auto-start-reverse"
+                    markerWidth="11"
+                    markerHeight="11"
+                    markerUnits="userSpaceOnUse"
+                    orient="auto"
                   >
                     <path className={`map-arrow map-arrow-${kind}`} d="M0 0 10 5 0 10z" />
                   </marker>
@@ -392,7 +400,7 @@ export function TopologyCanvas({
                 const highlighted = focusedEdge
                   ? focusedEdge === key
                   : from === selected || to === selected
-                const d = connectionPath(start, end, index)
+                const d = connectionPath(start, end, index, edge.inputOffset)
                 const appearance = inactive ? 'inactive' : kind
 
                 return (
@@ -411,7 +419,11 @@ export function TopologyCanvas({
               {source && connection.x != null && (
                 <path
                   className="map-wire-preview"
-                  d={`M ${source.x + source.width} ${source.y + source.height / 2} C ${source.x + source.width + 62} ${source.y + source.height / 2}, ${connection.x - 62} ${connection.y}, ${connection.x} ${connection.y}`}
+                  d={
+                    map.visible.has(connection.to)
+                      ? connectionPath(source, map.visible.get(connection.to), map.edges.length)
+                      : `M ${source.x + source.width} ${source.y + source.height / 2} C ${source.x + source.width + 62} ${source.y + source.height / 2}, ${connection.x - 62} ${connection.y}, ${connection.x} ${connection.y}`
+                  }
                 />
               )}
             </svg>
@@ -477,7 +489,12 @@ export function TopologyCanvas({
                       }}
                     />
                   )}
-                  {validTarget && <span className="map-port map-port-in" aria-hidden="true" />}
+                  {validTarget && (
+                    <span
+                      className={`map-port map-port-in ${connectionInputSide(source, node)}`}
+                      aria-hidden="true"
+                    />
+                  )}
                   {kind === 'domain' && node.extraCount > 0 && (
                     <button
                       type="button"
@@ -536,6 +553,10 @@ export function TopologyCanvas({
           <span>
             <i className="egress" />
             {t('ui.outbound_vpn')}
+          </span>
+          <span>
+            <i className="membership" />
+            {t('map.membership')}
           </span>
           <span className="sr-only">
             {t('map.keyboard_help')} {t('map.connect_help')}

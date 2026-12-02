@@ -45,6 +45,16 @@ func (s *Server) handleAdminOutboundVPN(w http.ResponseWriter, r *http.Request) 
 	defer s.domainPolicyMu.Unlock()
 
 	id := r.PathValue("id")
+	usedByClient := false
+	if s.store != nil {
+		for _, client := range s.store.Clients() {
+			if id == client.OutboundVPNID {
+				usedByClient = true
+				break
+			}
+		}
+	}
+
 	switch r.Method {
 	case http.MethodPatch:
 		var req struct {
@@ -61,7 +71,7 @@ func (s *Server) handleAdminOutboundVPN(w http.ResponseWriter, r *http.Request) 
 			writeOutboundVPNError(w, err)
 			return
 		}
-		if apply {
+		if apply || (usedByClient && req.Config != nil) {
 			if err := s.syncDomainAccess(r.Context()); err != nil {
 				http.Error(w, "outbound VPN saved, but applying routing failed", http.StatusInternalServerError)
 				return
@@ -69,6 +79,10 @@ func (s *Server) handleAdminOutboundVPN(w http.ResponseWriter, r *http.Request) 
 		}
 		writeJSON(w, http.StatusOK, vpn)
 	case http.MethodDelete:
+		if usedByClient {
+			writeOutboundVPNError(w, ErrOutboundVPNInUse)
+			return
+		}
 		if err := s.roots.DeleteOutboundVPN(id); err != nil {
 			writeOutboundVPNError(w, err)
 			return

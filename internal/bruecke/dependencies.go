@@ -43,10 +43,11 @@ type ClientRepository interface {
 	Groups(domains []Domain) []GroupView
 	AddGroup(name string, now time.Time) (GroupView, error)
 	UpdateGroup(id string, name *string, clientIDs, groupIDs *[]string) (GroupView, error)
+	UpdateGroupMember(id string, member grantChange) (GroupView, error)
 	DeleteGroup(id string) error
 	Rotate(ctx context.Context, enrollment Enrollment, apply func(oldPublicKey, allowedIP string, enabled bool) error) (Client, error)
 	SetClientRemoteSubnetIDs(id string, ids []string) (Client, error)
-	SetClientEnabled(ctx context.Context, id string, enabled bool, apply func(client Client) error) (Client, error)
+	setClientPolicy(ctx context.Context, id string, enabled *bool, outboundVPNID *string, apply func(client Client) error) (Client, error)
 	DeleteClient(ctx context.Context, id string, apply func(client Client) error) (Client, error)
 	SetPools(network netip.Prefix, serverIP netip.Addr, ipv6Net netip.Prefix, ipv6IP netip.Addr) error
 	NormalizeAssignmentReferences(clientIDs, groupIDs []string) ([]string, []string, error)
@@ -58,6 +59,8 @@ type RootRepository interface {
 	AddDomain(name, pem string, dns []string, searchDomain string, localSearchDomains []string, localNetworks []DomainLocalNetwork, autoEnroll bool, now time.Time, outboundVPNID ...string) (Domain, error)
 	UpdateDomain(id string, patch DomainPatch) (Domain, error)
 	OutboundVPNs() []outboundVPNInfo
+	hasOutboundVPN(id string) bool
+	ResolveClientOutboundVPNs(clients []Client) []Client
 	AddOutboundVPN(name, config string) (outboundVPNInfo, error)
 	UpdateOutboundVPN(id string, name, config *string) (outboundVPNInfo, bool, error)
 	DeleteOutboundVPN(id string) error
@@ -97,7 +100,7 @@ type VPNEventRepository interface {
 }
 
 type ServerDependencies struct {
-	SSH           *SSHServer
+	SSH           SSHSessions
 	Clients       ClientRepository
 	WireGuard     WireGuard
 	Roots         RootRepository

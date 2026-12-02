@@ -183,11 +183,15 @@
     top 220ms ease-out;
 }
 .map-column {
-  white-space: nowrap;
+  border: 1px solid var(--map-stroke);
+  border-radius: 15px;
+  background: color-mix(in srgb, var(--surface) 44%, var(--map-canvas));
+  padding: 10px 17px;
   font-size: 13px;
   font-weight: 650;
   color: var(--map-muted);
   pointer-events: none;
+  transition-property: left, top, width, height;
 }
 .map-cluster {
   background: color-mix(in srgb, var(--map-grid) 12%, var(--map-canvas));
@@ -230,6 +234,9 @@
 .map-link.egress {
   color: var(--map-exit);
 }
+.map-link.membership {
+  color: var(--map-group);
+}
 .map-link > path {
   d: var(--map-link-path);
   stroke: currentColor;
@@ -260,6 +267,9 @@
 }
 .map-arrow-egress {
   fill: var(--map-exit);
+}
+.map-arrow-membership {
+  fill: var(--map-group);
 }
 .map-node {
   --node-accent: var(--map-accent);
@@ -302,6 +312,11 @@
 }
 .map-port-in {
   left: -14px;
+}
+.map-node .map-port-in.right {
+  top: calc(50% + 18px);
+  left: auto;
+  right: -14px;
 }
 .map-port-out:is(:hover, [aria-pressed='true'])::before,
 .is-wire-target .map-port-in::before {
@@ -472,6 +487,9 @@
 }
 .map-legend i.egress {
   border-color: var(--map-exit);
+}
+.map-legend i.membership {
+  border-color: var(--map-group);
 }
 .map-zoom {
   gap: 3px;

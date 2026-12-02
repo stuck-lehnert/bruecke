@@ -99,11 +99,16 @@ export function Dashboard({ onLogout }) {
 
   const connectionSource = map.nodes.get(connection?.from)
   const connectionTarget = map.nodes.get(connection?.to)
-  const connectionAction = connection?.remove
-    ? 'remove'
-    : connectionTarget?.kind === 'egress' && connectionSource?.entry.outbound_vpn_id
-      ? 'replace'
-      : 'create'
+  let connectionAction = connection?.remove ? 'remove' : 'create'
+  if (connectionTarget?.kind === 'group') {
+    connectionAction = connection?.remove ? 'remove_member' : 'add_member'
+  } else if (
+    !connection?.remove &&
+    connectionTarget?.kind === 'egress' &&
+    connectionSource?.entry.outbound_vpn_id
+  ) {
+    connectionAction = 'replace'
+  }
 
   const saveConnection = async () => {
     if (!connection || connectionBusy) return
@@ -120,6 +125,9 @@ export function Dashboard({ onLogout }) {
       const updated = await api(change.path, { method: 'PATCH', body: JSON.stringify(change.body) })
       const update = (current) => current.map((item) => (item.id === updated.id ? updated : item))
       if (connectionTarget.kind === 'remote') setRemoteSubnets(update)
+      else if (connectionTarget.kind === 'group') setGroups(update)
+      else if (connectionTarget.kind === 'egress' && connectionSource.kind === 'peer')
+        setClients(update)
       else setDomains(update)
     } catch (err) {
       setError(err.message)
@@ -308,7 +316,9 @@ export function Dashboard({ onLogout }) {
               {selected?.kind === 'egress' && (
                 <OutboundVPNPanel
                   vpn={selected.entry}
-                  inUse={domains.some((domain) => domain.outbound_vpn_id === selected.entry.id)}
+                  inUse={[...domains, ...clients].some(
+                    (entry) => entry.outbound_vpn_id === selected.entry.id,
+                  )}
                   onSave={saveVPN}
                   onDelete={(id) => {
                     setOutboundVPNs((current) => current.filter((vpn) => vpn.id !== id))

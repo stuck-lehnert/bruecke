@@ -84,8 +84,14 @@ type RootStore struct {
 }
 
 func OpenRootStore(path string, seedFiles []string, seed VPNSettings) (*RootStore, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, fmt.Errorf("create root store dir: %w", err)
+	return openRootStore(path, seedFiles, seed, false)
+}
+
+func openRootStore(path string, seedFiles []string, seed VPNSettings, readOnly bool) (*RootStore, error) {
+	if !readOnly {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return nil, fmt.Errorf("create root store dir: %w", err)
+		}
 	}
 	normalizedSeed, err := normalizeVPNSettings(seed)
 	if err != nil {
@@ -116,7 +122,7 @@ func OpenRootStore(path string, seedFiles []string, seed VPNSettings) (*RootStor
 				return nil, fmt.Errorf("seed root CA %s: %w", seedFile, err)
 			}
 		}
-		if len(store.state.Domains) > 0 {
+		if !readOnly && len(store.state.Domains) > 0 {
 			if err := store.saveLocked(); err != nil {
 				return nil, err
 			}
@@ -139,7 +145,7 @@ func OpenRootStore(path string, seedFiles []string, seed VPNSettings) (*RootStor
 	if err := store.migrateLocked(time.Now().UTC()); err != nil {
 		return nil, err
 	}
-	if loadedVersion < store.state.Version {
+	if !readOnly && loadedVersion < store.state.Version {
 		if err := store.saveLocked(); err != nil {
 			return nil, err
 		}

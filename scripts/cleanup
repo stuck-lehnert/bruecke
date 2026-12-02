@@ -141,6 +141,14 @@ data_mount_seen=false
 
 if "$runtime" container inspect "$container_name" >/dev/null 2>&1; then
 	container_found=true
+	management_name=${container_name}-management
+	if [ "$(inspect_value '{{index .Config.Labels "io.bruecke.service"}}' "$container_name")" = wireguard ] &&
+		[ "$(inspect_value '{{index .Config.Labels "io.bruecke.service"}}' "$management_name")" = management ]; then
+		append_image "$(inspect_value '{{.Config.Image}}' "$management_name")"
+		printf 'removing container %s\n' "$management_name"
+		"$runtime" rm -f "$management_name" >/dev/null
+	fi
+
 	data_dir=$(container_data_dir "$container_name")
 	append_container_data_targets "$container_name" "$data_dir"
 	image_ref=$(inspect_value '{{.Config.Image}}' "$container_name")

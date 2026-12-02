@@ -36,6 +36,7 @@ INTERNET_NETWORK="bruecke-e2e-internet-$SUFFIX"
 DATA_VOL="bruecke-e2e-data-$SUFFIX"
 WORK_VOL="bruecke-e2e-work-$SUFFIX"
 SERVER="bruecke-e2e-server-$SUFFIX"
+MANAGEMENT="$SERVER-management"
 CLIENT="bruecke-e2e-client-$SUFFIX"
 SERVICE="bruecke-e2e-service-$SUFFIX"
 INTERNET_SERVICE="bruecke-e2e-internet-$SUFFIX"
@@ -79,6 +80,10 @@ cleanup() {
 			"$RUNTIME" exec -i "$SERVER" sh -s -- server-network-state \
 				< "$script_dir/e2e/services.sh" >&2 || true
 		fi
+		if "$RUNTIME" container inspect "$MANAGEMENT" >/dev/null 2>&1; then
+			echo "e2e failed; management logs:" >&2
+			"$RUNTIME" logs "$MANAGEMENT" >&2 || true
+		fi
 		if "$RUNTIME" container inspect "$SERVICE" >/dev/null 2>&1; then
 			echo "e2e failed; service logs:" >&2
 			"$RUNTIME" logs "$SERVICE" >&2 || true
@@ -108,7 +113,7 @@ cleanup() {
 			"$RUNTIME" logs "$CLIENT" >&2 || true
 		fi
 	fi
-	"$RUNTIME" rm -f "$CLIENT" "$SERVICE" "$INTERNET_SERVICE" "$REMOTE_FREE_SERVICE" "$REMOTE_RESTRICTED_SERVICE" "$REMOTE_FREE_VPN" "$REMOTE_RESTRICTED_VPN" "$SERVER" >/dev/null 2>&1 || true
+	"$RUNTIME" rm -f "$CLIENT" "$SERVICE" "$INTERNET_SERVICE" "$REMOTE_FREE_SERVICE" "$REMOTE_RESTRICTED_SERVICE" "$REMOTE_FREE_VPN" "$REMOTE_RESTRICTED_VPN" "$MANAGEMENT" "$SERVER" >/dev/null 2>&1 || true
 	"$RUNTIME" network rm "$NETWORK" "$INTERNET_NETWORK" "$REMOTE_FREE_NETWORK" "$REMOTE_RESTRICTED_NETWORK" >/dev/null 2>&1 || true
 	"$RUNTIME" volume rm "$DATA_VOL" "$WORK_VOL" >/dev/null 2>&1 || true
 	if [ "${BRUECKE_E2E_KEEP_IMAGES:-0}" != "1" ]; then
@@ -123,6 +128,12 @@ info() {
 }
 
 script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)
+# The helpers take the names of the data-plane and management containers.
+# shellcheck source=scripts/container-pair.sh
+source "$script_dir/container-pair.sh"
+runtime=$RUNTIME
+container_name=$SERVER
+management_name=$MANAGEMENT
 
 client_script() {
 	"$RUNTIME" exec -i "$CLIENT" sh -s -- "$@" < "$script_dir/e2e/client.sh"
@@ -214,12 +225,7 @@ info "starting remote OpenVPN site"
 "$RUNTIME" network connect --ip 10.223.0.2 "$REMOTE_RESTRICTED_NETWORK" "$REMOTE_RESTRICTED_VPN"
 "$RUNTIME" run --rm -v "$WORK_VOL:/work" "$HELPER_IMAGE" touch /work/remote-restricted-vpn-start
 
-info "starting bruecke server"
-"$RUNTIME" run -d \
-	--name "$SERVER" \
-	--network "$INTERNET_NETWORK" \
-	--privileged \
-	-v "$DATA_VOL:/data" \
+server_env=(
 	-e BRUECKE_TLS_TERMINATE=false \
 	-e BRUECKE_ADDR=:8080 \
 	-e BRUECKE_WG_ENDPOINT=server:51820 \
@@ -230,14 +236,24 @@ info "starting bruecke server"
 	-e BRUECKE_WG_IPV6_SERVER_IP="$WG_IPV6_SERVER_IP" \
 	-e BRUECKE_WG_OUTBOUND_INTERFACE=auto \
 	-e BRUECKE_ADMIN_COOKIE_SECURE=false \
-	-e ADMIN_HASH="$ADMIN_HASH" \
-	"$APP_IMAGE" >/dev/null
+	-e ADMIN_HASH="$ADMIN_HASH"
+	-e BRUECKE_NETWORK_SOCKET=/data/e2e-control/runtime.sock
+)
+
+info "starting bruecke network service"
+"$RUNTIME" run -d \
+	--name "$SERVER" \
+	--network "$INTERNET_NETWORK" \
+	--privileged \
+	-v "$DATA_VOL:/data" \
+	"${server_env[@]}" "$APP_IMAGE" wireguard >/dev/null
 
 "$RUNTIME" network connect --alias server "$NETWORK" "$SERVER"
 
-info "waiting for server health"
-"$RUNTIME" run --rm -i --network "$NETWORK" "$HELPER_IMAGE" sh -s -- wait-healthy \
-	< "$script_dir/e2e/services.sh"
+info "starting bruecke management service"
+wait_container_ready "$SERVER" network-ready
+run_management "$APP_IMAGE" "${server_env[@]}"
+wait_container_ready "$MANAGEMENT" management-ready
 
 info "starting VPN-only dummy service"
 "$RUNTIME" run -d \
@@ -331,5 +347,13 @@ client_script set-client-enabled true
 
 info "verifying service is reachable again"
 client_script wait-reachable "$WG_SERVICE_URL" bruecke-e2e-ok 30 "VPN service was not reachable after re-enable"
+
+info "replacing management and checking live traffic while the web service is stopped"
+"$RUNTIME" rm -f "$MANAGEMENT" >/dev/null
+client_script wait-reachable "$WG_SERVICE_URL" bruecke-e2e-ok 5 "VPN traffic stopped with management"
+client_script wait-reachable "$REMOTE_FREE_URL" bruecke-remote-free-ok 5 "remote tunnel stopped with management"
+run_management "$APP_IMAGE" "${server_env[@]}"
+wait_container_ready "$MANAGEMENT" management-ready
+client_script wait-reachable "$WG_SERVICE_URL" bruecke-e2e-ok 5 "VPN traffic stopped after replacing management"
 
 info "success"

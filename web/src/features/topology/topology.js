@@ -6,6 +6,9 @@ const bridgeLaneCount = 5
 const bridgeLaneY = (index) => 4 - (index % bridgeLaneCount) * 9
 const crossesDomainColumn = (from, to) =>
   from?.kind === 'group' && to?.kind === 'remote' && to.x > 0
+const inDomains = (node) => node.kind === 'domain' || node.kind === 'peer'
+const sharesColumn = (from, to) =>
+  (inDomains(from) && inDomains(to)) || (from.kind === 'group' && to.kind === 'group')
 const sorted = (items) =>
   [...items].sort((a, b) => a.label.localeCompare(b.label) || a.key.localeCompare(b.key))
 
@@ -68,19 +71,18 @@ export function buildTopology(
   }
 
   for (const client of clients) {
+    const source = nodeKey('peer', client.id)
+    if (client.outbound_vpn_id) {
+      connect(source, nodeKey('egress', client.outbound_vpn_id), 'egress', peerDisabled(client))
+    }
+
     for (const id of client.remote_subnet_ids || []) {
       const target = nodes.get(nodeKey('remote', id))
       if (target)
-        connect(
-          nodeKey('peer', client.id),
-          target.key,
-          'grant',
-          !target.entry.enabled || peerDisabled(client),
-        )
+        connect(source, target.key, 'grant', !target.entry.enabled || peerDisabled(client))
     }
   }
 
-  const memberships = new Map()
   for (const group of groups) {
     if (group.built_in || group.type === 'domain') continue
 
@@ -88,22 +90,17 @@ export function buildTopology(
       ...(group.client_ids || []).map((id) => nodeKey('peer', id)),
       ...(group.group_ids || []).map((id) => groupSources.get(id)),
     ])
-    memberships.set(
-      nodeKey('group', group.id),
-      [...members].filter((key) => nodes.has(key)),
-    )
+    for (const member of members) connect(member, nodeKey('group', group.id), 'membership')
   }
 
   const linked = new Set(edges.flatMap(({ from, to }) => [from, to]))
   const byKind = (kind) => sorted([...nodes.values()].filter((node) => node.kind === kind))
   const visible = new Map()
   const place = (node, x, y) => visible.set(node.key, { ...node, x, y })
-  const columns = []
   const clusters = []
 
   const groupNodes = byKind('group').filter(({ entry, key }) => !entry.built_in || linked.has(key))
   const groupX = -336
-  if (groupNodes.length) columns.push({ kind: 'group', x: groupX })
   groupNodes.forEach((node, i) => place(node, groupX, 64 + i * (node.height + 20)))
 
   const domainX = 0
@@ -114,8 +111,6 @@ export function buildTopology(
     if (!peersByDomain.has(id)) peersByDomain.set(id, [])
     peersByDomain.get(id).push(peer)
   }
-
-  if (domainNodes.length || peersByDomain.has('')) columns.push({ kind: 'domain', x: domainX })
 
   let y = 64
   for (const node of domainNodes) {
@@ -165,7 +160,6 @@ export function buildTopology(
     return { node, anchor }
   })
   const targetX = domainNodes.length || peersByDomain.has('') ? 460 : 0
-  if (targets.length) columns.push({ kind: 'remote', x: targetX })
   y = 64
   for (const { node, anchor } of targets.sort((a, b) => a.anchor - b.anchor)) {
     y = Math.max(y, anchor)
@@ -173,12 +167,30 @@ export function buildTopology(
     y += node.height + 20
   }
 
+  const columns = categoryFrames(visible, clusters)
+  const inputs = new Map()
+  for (const edge of edges) {
+    const side = connectionInputSide(visible.get(edge.from), visible.get(edge.to))
+    const key = `${edge.to}:${side}`
+    if (!inputs.has(key)) inputs.set(key, [])
+    inputs.get(key).push(edge)
+  }
+
+  // Keep the tips of several arrows into the same card distinguishable.
+  for (const incoming of inputs.values()) {
+    incoming.sort((a, b) => visible.get(a.from).y - visible.get(b.from).y)
+    const step = Math.min(12, 24 / Math.max(1, incoming.length - 1))
+    incoming.forEach((edge, index) => {
+      edge.inputOffset = (index - (incoming.length - 1) / 2) * step
+    })
+  }
+
   const top = edges.reduce(
     (top, { from, to }, index) =>
       crossesDomainColumn(visible.get(from), visible.get(to))
         ? Math.min(top, bridgeLaneY(index) - 24)
         : top,
-    0,
+    Math.min(0, ...columns.map(({ y }) => y - 16)),
   )
   let bounds = null
   for (const node of visible.values()) {
@@ -190,16 +202,59 @@ export function buildTopology(
     }
   }
 
-  return { nodes, visible, columns, clusters, bounds, edges, memberships }
+  return { nodes, visible, columns, clusters, bounds, edges }
 }
 
-export function connectionPath(from, to, index) {
+function categoryFrames(visible, clusters) {
+  const clusterByKey = new Map(clusters.map((cluster) => [cluster.key, cluster]))
+  const category = {
+    group: 'group',
+    domain: 'domain',
+    peer: 'domain',
+    remote: 'remote',
+    egress: 'remote',
+  }
+  const extents = new Map()
+
+  for (const node of visible.values()) {
+    const kind = category[node.kind]
+    const { x, y, width, height } = clusterByKey.get(node.key) || node
+    const frame = extents.get(kind)
+    extents.set(kind, {
+      left: Math.min(frame?.left ?? Infinity, x),
+      top: Math.min(frame?.top ?? Infinity, y),
+      right: Math.max(frame?.right ?? -Infinity, x + width),
+      bottom: Math.max(frame?.bottom ?? -Infinity, y + height),
+    })
+  }
+
+  return [...extents].map(([kind, { left, top, right, bottom }]) => ({
+    kind,
+    x: left - 18,
+    y: top - 40,
+    width: right - left + 36,
+    height: bottom - top + 58,
+  }))
+}
+
+export function connectionInputSide(from, to) {
+  return !sharesColumn(from, to) && from.x > to.x ? 'right' : 'left'
+}
+
+function connectionInputY(node, side, offset) {
+  // On the right, land below the output socket, not on it.
+  return node.y + node.height / 2 + (side === 'right' ? 18 + offset / 2 : offset)
+}
+
+export function connectionPath(from, to, index, inputOffset = 0) {
+  const inputSide = connectionInputSide(from, to)
+  const ty = connectionInputY(to, inputSide, inputOffset)
+
   // Keep group-to-network grants in sight by going around the domain cards.
   if (crossesDomainColumn(from, to)) {
     const sx = from.x + from.width
     const sy = from.y + from.height / 2
     const tx = to.x - 6
-    const ty = to.y + to.height / 2
     const left = sx + 32 + (index % bridgeLaneCount) * 9
     const right = tx - 32 - (index % bridgeLaneCount) * 9
     const top = bridgeLaneY(index)
@@ -213,19 +268,21 @@ export function connectionPath(from, to, index) {
     ].join(' ')
   }
 
-  const sameColumn = ['domain', 'peer'].includes(from.kind) && ['domain', 'peer'].includes(to.kind)
+  const sameColumn = sharesColumn(from, to)
   const startRight = !sameColumn && from.x < to.x
-  const endRight = sameColumn ? false : !startRight
+  const endRight = inputSide === 'right'
   const sx = from.x + (startRight ? from.width : 0)
   const sy = from.y + from.height / 2
   const tx = to.x + (endRight ? to.width : 0)
-  const ty = to.y + to.height / 2
   const rail = sameColumn
-    ? Math.min(sx, tx) - 26 - (index % 5) * 9
+    ? (inDomains(from) ? 0 : from.x) - 30 - (index % 5) * 9
     : (sx + tx) / 2 + ((index % 5) - 2) * 9
   const tail = tx + (endRight ? 6 : -6)
+  const approach = tail + (endRight ? 12 : -12)
+  const turn = Math.min(12, Math.abs(ty - sy) / 2)
+  const toward = Math.sign(ty - sy)
 
-  return `M ${sx} ${sy} C ${rail} ${sy}, ${rail} ${sy}, ${rail} ${(sy + ty) / 2} S ${rail} ${ty}, ${tail} ${ty}`
+  return `M ${sx} ${sy} C ${rail} ${sy}, ${rail} ${sy}, ${rail} ${sy + toward * turn} V ${ty - toward * turn} C ${rail} ${ty}, ${rail} ${ty}, ${approach} ${ty} H ${tail}`
 }
 
 export function searchTopology(nodes, query) {

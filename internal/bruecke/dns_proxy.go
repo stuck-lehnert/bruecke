@@ -16,6 +16,7 @@ import (
 type DNSProxy struct {
 	peer      func(netip.Addr) (Client, bool)
 	domains   func() []Domain
+	policy    func(netip.Addr) (Client, []Domain, bool)
 	global    []*url.URL
 	dohClient *http.Client
 	logger    Logger
@@ -26,12 +27,26 @@ type DNSProxy struct {
 }
 
 func NewDNSProxy(cfg Config, clients *Store, roots *RootStore, logger Logger) (*DNSProxy, error) {
+	return newDNSProxy(cfg, func(ip netip.Addr) (Client, []Domain, bool) {
+		client, ok := clients.wireGuardClientByIP(ip)
+		if !ok {
+			return Client{}, nil, false
+		}
+		return client, roots.Domains(), true
+	}, logger)
+}
+
+func NewNetworkDNSProxy(cfg Config, state *NetworkState, logger Logger) (*DNSProxy, error) {
+	return newDNSProxy(cfg, state.dnsPolicy, logger)
+}
+
+func newDNSProxy(cfg Config, policy func(netip.Addr) (Client, []Domain, bool), logger Logger) (*DNSProxy, error) {
 	upstreams, err := parseGlobalDNSUpstreams(cfg.GlobalDNSUpstreams)
 	if err != nil {
 		return nil, fmt.Errorf("BRUECKE_GLOBAL_DNS_UPSTREAMS: %w", err)
 	}
 	return &DNSProxy{
-		peer: clients.wireGuardClientByIP, domains: roots.Domains,
+		policy: policy,
 		global: upstreams, dohClient: newDoHClient(nil), logger: logger,
 		gateways: make(map[netip.Addr]*dnsGateway),
 	}, nil
@@ -94,13 +109,22 @@ func (p *DNSProxy) serveDNS(ctx context.Context, gateway netip.Addr, w dns.Respo
 	case *net.TCPAddr:
 		source = addr.AddrPort().Addr().Unmap()
 	}
-	peer, ok := p.peer(source)
+	var peer Client
+	var domains []Domain
+	var ok bool
+	if p.policy != nil {
+		peer, domains, ok = p.policy(source)
+	} else {
+		peer, ok = p.peer(source)
+		if ok {
+			domains = p.domains()
+		}
+	}
 	if !ok || peer.Disabled || peer.DomainID == "" {
 		_ = w.WriteMsg(new(dns.Msg).SetRcode(request, dns.RcodeRefused))
 		return
 	}
 
-	domains := p.domains()
 	var home Domain
 	for _, domain := range domains {
 		if domain.ID == peer.DomainID && (gateway.String() == domain.WGServerIP || gateway.String() == domain.WGIPv6ServerIP) {
@@ -130,7 +154,7 @@ func (p *DNSProxy) serveDNS(ctx context.Context, gateway netip.Addr, w dns.Respo
 
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	answer := p.resolve(ctx, query, home, target, domains, stream)
+	answer := p.resolve(ctx, query, effectiveOutboundVPN(peer, home), target, domains, stream)
 	if answer == nil || (edns == nil && answer.Rcode > 15) {
 		answer = new(dns.Msg).SetRcode(request, dns.RcodeServerFailure)
 	} else {
@@ -157,7 +181,7 @@ func (p *DNSProxy) serveDNS(ctx context.Context, gateway netip.Addr, w dns.Respo
 	_ = w.WriteMsg(answer)
 }
 
-func (p *DNSProxy) resolve(ctx context.Context, query *dns.Msg, home, target Domain, domains []Domain, stream bool) *dns.Msg {
+func (p *DNSProxy) resolve(ctx context.Context, query *dns.Msg, exitID string, target Domain, domains []Domain, stream bool) *dns.Msg {
 	if target.ID != "" {
 		for _, upstream := range target.DNSServers {
 			if dnsGatewayAddress(upstream, domains) {
@@ -173,11 +197,11 @@ func (p *DNSProxy) resolve(ctx context.Context, query *dns.Msg, home, target Dom
 		return nil
 	}
 
-	// Public DNS follows the requesting domain's Internet exit policy.
+	// Public DNS follows the requesting peer's effective Internet exit policy.
 	client := p.dohClient
 	var dialer *net.Dialer
-	if home.OutboundVPNEnabled {
-		device, mark := domainEgressIdentity(p.inbound, home.outboundVPNIdentity())
+	if exitID != "" {
+		device, mark := domainEgressIdentity(p.inbound, exitID)
 		dialer = &net.Dialer{Control: bindEgressSocket(device, mark)}
 		client = newDoHClient(dialer)
 		defer client.CloseIdleConnections()

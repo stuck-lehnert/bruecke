@@ -41,12 +41,14 @@ type Client struct {
 	PublicKey           string    `json:"public_key"`
 	GroupIDs            []string  `json:"group_ids,omitempty"`
 	RemoteSubnetIDs     []string  `json:"remote_subnet_ids,omitempty"`
+	OutboundVPNID       string    `json:"outbound_vpn_id,omitempty"`
 	Disabled            bool      `json:"disabled,omitempty"`
 	CertificateSubject  string    `json:"certificate_subject,omitempty"`
 	CertificateSerial   string    `json:"certificate_serial,omitempty"`
 	CertificateNotAfter time.Time `json:"certificate_not_after,omitempty"`
 	CreatedAt           time.Time `json:"created_at"`
 	UpdatedAt           time.Time `json:"updated_at"`
+	outboundVPN         string
 }
 
 type Enrollment struct {
@@ -74,8 +76,14 @@ type Store struct {
 }
 
 func OpenStore(path string, network netip.Prefix, serverIP netip.Addr, ipv6Net netip.Prefix, ipv6IP netip.Addr) (*Store, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, fmt.Errorf("create data dir: %w", err)
+	return openStore(path, network, serverIP, ipv6Net, ipv6IP, false)
+}
+
+func openStore(path string, network netip.Prefix, serverIP netip.Addr, ipv6Net netip.Prefix, ipv6IP netip.Addr, readOnly bool) (*Store, error) {
+	if !readOnly {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return nil, fmt.Errorf("create data dir: %w", err)
+		}
 	}
 
 	store := &Store{
@@ -311,6 +319,7 @@ func (s *Store) Rotate(ctx context.Context, enrollment Enrollment, apply func(ol
 		IPv6:                ipv6,
 		PublicKey:           enrollment.PublicKey,
 		RemoteSubnetIDs:     append([]string(nil), current.RemoteSubnetIDs...),
+		OutboundVPNID:       current.OutboundVPNID,
 		Disabled:            current.Disabled,
 		CertificateSubject:  enrollment.CertificateSubject,
 		CertificateSerial:   enrollment.CertificateSerial,
@@ -361,6 +370,10 @@ func (s *Store) SetClientRemoteSubnetIDs(id string, ids []string) (Client, error
 }
 
 func (s *Store) SetClientEnabled(ctx context.Context, id string, enabled bool, apply func(client Client) error) (Client, error) {
+	return s.setClientPolicy(ctx, id, &enabled, nil, apply)
+}
+
+func (s *Store) setClientPolicy(ctx context.Context, id string, enabled *bool, outboundVPNID *string, apply func(client Client) error) (Client, error) {
 	if id == "" {
 		return Client{}, fmt.Errorf("client ID is required")
 	}
@@ -373,16 +386,21 @@ func (s *Store) SetClientEnabled(ctx context.Context, id string, enabled bool, a
 	if !ok {
 		return Client{}, ErrClientNotFound
 	}
-	if client.Disabled == !enabled {
+	updated := client
+	if enabled != nil {
+		updated.Disabled = !*enabled
+	}
+	if outboundVPNID != nil {
+		updated.OutboundVPNID = *outboundVPNID
+	}
+	if updated.Disabled == client.Disabled && updated.OutboundVPNID == client.OutboundVPNID {
 		client.GroupIDs = s.clientGroupIDsLocked(client.ID, client.DomainID)
 		return client, nil
 	}
 
-	updated := client
-	updated.Disabled = !enabled
 	updated.UpdatedAt = time.Now().UTC()
 
-	if apply != nil {
+	if apply != nil && updated.Disabled != client.Disabled {
 		select {
 		case <-ctx.Done():
 			return Client{}, ctx.Err()

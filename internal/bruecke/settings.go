@@ -29,8 +29,14 @@ type SettingsStore struct {
 }
 
 func OpenSettingsStore(path string, seed VPNSettings) (*SettingsStore, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, fmt.Errorf("create settings dir: %w", err)
+	return openSettingsStore(path, seed, false)
+}
+
+func openSettingsStore(path string, seed VPNSettings, readOnly bool) (*SettingsStore, error) {
+	if !readOnly {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return nil, fmt.Errorf("create settings dir: %w", err)
+		}
 	}
 
 	store := &SettingsStore{path: path}

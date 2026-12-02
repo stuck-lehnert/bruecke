@@ -201,10 +201,7 @@ func (s *Server) handleAdminDomain(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		var clients []Client
-		if s.store != nil {
-			clients = s.store.Clients()
-		}
+		clients := s.domainPolicyClients()
 		if s.wg != nil {
 			if err := s.wg.Reconfigure(r.Context(), previous, next, remaining, clients); err != nil {
 				http.Error(w, "domain delete apply failed", http.StatusInternalServerError)

@@ -13,7 +13,7 @@ import (
 )
 
 type Server struct {
-	ssh                  *SSHServer
+	ssh                  SSHSessions
 	cfg                  Config
 	store                ClientRepository
 	wg                   WireGuard

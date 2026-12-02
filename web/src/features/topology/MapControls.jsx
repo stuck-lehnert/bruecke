@@ -76,31 +76,6 @@ export function MapSearch({ nodes, onSelect }) {
   )
 }
 
-function MembershipList({ label, keys, nodes, onSelect }) {
-  if (!keys.length) return null
-
-  const members = keys.map((key) => nodes.get(key)).sort((a, b) => a.label.localeCompare(b.label))
-  return (
-    <section className="map-relationships" aria-label={label}>
-      <h3>{label}</h3>
-      <ul>
-        {members.map((member) => (
-          <li key={member.key}>
-            <button type="button" onClick={() => onSelect(member.key, true)}>
-              <MapIcon name={member.kind} />
-              <span>
-                {nodeTitle(member)}
-                <small>{t(`map.kind_${member.kind}`)}</small>
-              </span>
-              <MapIcon name="arrow" />
-            </button>
-          </li>
-        ))}
-      </ul>
-    </section>
-  )
-}
-
 export function MapInspector({
   title,
   node,
@@ -114,10 +89,6 @@ export function MapInspector({
   const id = useId()
   const connections = node
     ? map.edges.filter(({ from, to }) => from === node.key || to === node.key)
-    : []
-  const members = map.memberships.get(node?.key) || []
-  const parents = node
-    ? [...map.memberships.keys()].filter((key) => map.memberships.get(key).includes(node.key))
     : []
 
   return (
@@ -148,9 +119,13 @@ export function MapInspector({
                 const description =
                   edge.kind === 'egress'
                     ? 'ui.outbound_vpn'
-                    : incoming
-                      ? 'map.access_from'
-                      : 'map.access_to'
+                    : edge.kind === 'membership'
+                      ? incoming
+                        ? 'map.member'
+                        : 'map.member_of'
+                      : incoming
+                        ? 'map.access_from'
+                        : 'map.access_to'
 
                 return (
                   <li key={edge.key} className="map-connection-row">
@@ -186,18 +161,6 @@ export function MapInspector({
             </ul>
           </section>
         )}
-        <MembershipList
-          label={t('map.members')}
-          keys={members}
-          nodes={map.nodes}
-          onSelect={onSelect}
-        />
-        <MembershipList
-          label={t('map.member_of')}
-          keys={parents}
-          nodes={map.nodes}
-          onSelect={onSelect}
-        />
       </div>
     </aside>
   )

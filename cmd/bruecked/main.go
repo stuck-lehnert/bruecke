@@ -5,7 +5,6 @@ import (
 	"crypto/tls"
 	"errors"
 	"log"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -24,98 +23,91 @@ func main() {
 		logger.Fatalf("config: %v", err)
 	}
 
-	seedSettings := bruecke.SeedVPNSettings(cfg)
-	settings, err := bruecke.OpenSettingsStore(cfg.SettingsPath, seedSettings)
-	if err != nil {
-		logger.Fatalf("settings: %v", err)
+	socket := os.Getenv("BRUECKE_NETWORK_SOCKET")
+	if socket == "" {
+		socket = "/run/bruecke/control.sock"
 	}
-	seedSettings = settings.Get()
-	network, serverIP, ipv6Network, ipv6ServerIP, err := seedSettings.Pools()
-	if err != nil {
-		logger.Fatalf("settings pool: %v", err)
+	if len(os.Args) > 2 {
+		logger.Fatal("usage: bruecked [standalone|management|wireguard|network-ready|management-ready]")
 	}
-	store, err := bruecke.OpenStore(cfg.DatabasePath, network, serverIP, ipv6Network, ipv6ServerIP)
-	if err != nil {
-		logger.Fatalf("store: %v", err)
+	mode := "standalone"
+	if len(os.Args) == 2 {
+		mode = os.Args[1]
 	}
-	roots, err := bruecke.OpenRootStore(cfg.RootStorePath, cfg.DomainCAFiles, seedSettings)
-	if err != nil {
-		logger.Fatalf("domain store: %v", err)
+	switch mode {
+	case "wireguard":
+		if err := runNetwork(cfg, socket, logger); err != nil {
+			logger.Fatal(err)
+		}
+		return
+	case "network-ready":
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if err := bruecke.NewNetworkControlClient(socket, logger).Ready(ctx); err != nil {
+			logger.Fatal(err)
+		}
+		return
+	case "management-ready":
+		if err := probeManagement(cfg.HTTPAddr); err != nil {
+			logger.Fatal(err)
+		}
+		return
+	case "management", "standalone":
+	default:
+		logger.Fatalf("unknown mode %q", mode)
 	}
 
-	wg := bruecke.NewScriptWireGuard(cfg, logger)
-	if cfg.ApplyWireGuard {
-		dnsProxy, err := bruecke.NewDNSProxy(cfg, store, roots, logger)
+	var control *bruecke.NetworkControlClient
+	if mode == "management" {
+		control = bruecke.NewNetworkControlClient(socket, logger)
+		if err := waitForNetwork(control); err != nil {
+			logger.Fatal(err)
+		}
+	}
+	state, err := bruecke.OpenServiceState(cfg)
+	if err != nil {
+		logger.Fatal(err)
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	var wg bruecke.WireGuard
+	var remote bruecke.RemoteSubnetSyncer
+	var ssh bruecke.SSHSessions
+	if control != nil {
+		wg, remote = control, bruecke.RemoteNetworkControl{Client: control}
+		if cfg.SSHEnabled {
+			ssh = control
+		}
+	} else {
+		runtime, err := startNetwork(cfg, state, nil, logger)
 		if err != nil {
-			logger.Fatalf("dns proxy: %v", err)
+			logger.Fatal(err)
 		}
-		defer dnsProxy.Close()
-		wg.SetDNSProxy(dnsProxy)
-
-		domains := roots.Domains()
-		clients := store.Clients()
-		interfaceSettings, err := bruecke.DomainInterfaceSettings(domains, seedSettings)
-		if err != nil {
-			logger.Fatalf("wireguard domain settings: %v", err)
+		defer runtime.close()
+		wg, remote = runtime.wg, runtime.remote
+		if runtime.ssh != nil {
+			ssh = runtime.ssh
+			go func() {
+				select {
+				case err := <-runtime.sshErr:
+					logger.Print(err)
+					stop()
+				case <-ctx.Done():
+				}
+			}()
 		}
-		if err := bruecke.ValidateClientDomainAddresses(domains, clients); err != nil {
-			logger.Fatalf("wireguard domain isolation: %v", err)
-		}
-
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		if err := wg.Configure(ctx, interfaceSettings, domains...); err != nil {
-			cancel()
-			logger.Fatalf("wireguard configure: %v", err)
-		}
-		if err := wg.ApplyDomainAccess(ctx, interfaceSettings, domains, clients); err != nil {
-			cancel()
-			logger.Fatalf("wireguard domain access: %v", err)
-		}
-		if err := wg.Sync(ctx, clients); err != nil {
-			cancel()
-			logger.Fatalf("wireguard sync: %v", err)
-		}
-		cancel()
 	}
 
-	remoteSubnets, err := bruecke.OpenRemoteSubnetStore(cfg.RemoteSubnetStorePath)
-	if err != nil {
-		logger.Fatalf("remote subnet store: %v", err)
-	}
-	remoteRuntime := bruecke.NewRemoteSubnetRuntime(cfg, logger)
-	if cfg.ApplyRemoteSubnets {
-		ctx, cancel := bruecke.RemoteRuntimeSyncContext()
-		if err := remoteRuntime.Sync(ctx, remoteSubnets.Specs(), store.Clients()); err != nil {
-			cancel()
-			logger.Fatalf("remote subnet sync: %v", err)
-		}
-		cancel()
-	}
-
-	var sshServer *bruecke.SSHServer
-	var sshListener net.Listener
-	if cfg.SSHEnabled {
-		// Bind before touching the shared source-IP interface, so a duplicate
-		// daemon cannot disturb existing SSH connections.
-		sshListener, err = net.Listen("tcp", cfg.SSHAddr)
-		if err != nil {
-			logger.Fatalf("ssh listen: %v", err)
-		}
-		defer sshListener.Close()
-		sshServer, err = bruecke.NewSSHServer(cfg, store, roots, remoteSubnets, logger)
-		if err != nil {
-			logger.Fatalf("ssh: %v", err)
-		}
-		defer sshServer.Close()
-	}
 	app := bruecke.NewServer(cfg, bruecke.ServerDependencies{
-		SSH:           sshServer,
-		Clients:       store,
+		SSH:           ssh,
+		Clients:       state.Clients,
 		WireGuard:     wg,
-		Roots:         roots,
-		Settings:      settings,
-		RemoteSubnets: remoteSubnets,
-		RemoteRuntime: remoteRuntime,
+		Roots:         state.Roots,
+		Settings:      state.Settings,
+		RemoteSubnets: state.Remote,
+		RemoteRuntime: remote,
 		Logger:        logger,
 	})
 	httpServer := &http.Server{
@@ -155,26 +147,8 @@ func main() {
 		}
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	if sshServer != nil {
-		go func() {
-			logger.Printf("bruecke SSH jump host listening on %s", cfg.SSHAddr)
-			if err := sshServer.Serve(sshListener); err != nil && !errors.Is(err, net.ErrClosed) {
-				logger.Printf("ssh server: %v", err)
-				stop()
-			}
-		}()
-	}
-
 	go func() {
 		<-ctx.Done()
-		if sshServer != nil {
-			_ = sshServer.Close()
-		}
-		remoteShutdownCtx, remoteCancel := context.WithTimeout(context.Background(), 10*time.Second)
-		remoteRuntime.StopAll(remoteShutdownCtx)
-		remoteCancel()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		_ = httpServer.Shutdown(shutdownCtx)

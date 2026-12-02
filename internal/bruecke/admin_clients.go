@@ -170,20 +170,40 @@ func (s *Server) handleAdminClient(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var client Client
-	var err error
-	if req.Enabled != nil {
+	if req.Enabled != nil || req.OutboundVPNID != nil || req.PreviousOutboundVPNID != nil {
 		s.domainPolicyMu.Lock()
 		defer s.domainPolicyMu.Unlock()
+	}
+	client, err := s.store.Client(id)
+	if errors.Is(err, ErrClientNotFound) {
+		http.NotFound(w, r)
+		return
+	}
+	if err != nil {
+		http.Error(w, "client lookup failed", http.StatusInternalServerError)
+		return
+	}
 
-		client, err = s.store.SetClientEnabled(r.Context(), id, *req.Enabled, func(client Client) error {
-			if client.Type == "ssh" {
+	if req.PreviousOutboundVPNID != nil && *req.PreviousOutboundVPNID != client.OutboundVPNID {
+		http.Error(w, "outbound VPN assignment changed", http.StatusConflict)
+		return
+	}
+	if req.OutboundVPNID != nil {
+		vpnID := strings.TrimSpace(*req.OutboundVPNID)
+		if vpnID != "" && (client.Type == "ssh" || s.roots == nil || !s.roots.hasOutboundVPN(vpnID)) {
+			http.Error(w, "assign an existing outbound VPN to a WireGuard client", http.StatusBadRequest)
+			return
+		}
+		req.OutboundVPNID = &vpnID
+	}
+
+	if req.Enabled != nil || req.OutboundVPNID != nil {
+		client, err = s.store.setClientPolicy(r.Context(), id, req.Enabled, req.OutboundVPNID, func(client Client) error {
+			if client.Type == "ssh" || s.wg == nil {
 				return nil
 			}
 			return s.wg.SetPeer(r.Context(), client.PublicKey, clientAllowedIPs(client), !client.Disabled)
 		})
-	} else {
-		client, err = s.store.Client(id)
 	}
 	if err != nil {
 		if errors.Is(err, ErrClientNotFound) {
@@ -191,7 +211,7 @@ func (s *Server) handleAdminClient(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if s.logger != nil {
-			s.logger.Printf("set client enabled failed client=%s: %v", id, err)
+			s.logger.Printf("set client policy failed client=%s: %v", id, err)
 		}
 		http.Error(w, "client update failed", http.StatusInternalServerError)
 		return
@@ -199,7 +219,7 @@ func (s *Server) handleAdminClient(w http.ResponseWriter, r *http.Request) {
 	if s.ssh != nil {
 		s.ssh.Disconnect(client.ID)
 	}
-	if req.Enabled != nil && !s.applyDomainAccess(w, r) {
+	if (req.Enabled != nil || req.OutboundVPNID != nil) && !s.applyDomainAccess(w, r) {
 		return
 	}
 
@@ -248,6 +268,7 @@ func (s *Server) adminClient(client Client, statuses map[string]PeerStatus, now 
 		PublicKey:           client.PublicKey,
 		GroupIDs:            append([]string(nil), client.GroupIDs...),
 		RemoteSubnetIDs:     append([]string(nil), client.RemoteSubnetIDs...),
+		OutboundVPNID:       client.OutboundVPNID,
 		Enabled:             !client.Disabled,
 		CertificateSubject:  client.CertificateSubject,
 		CertificateSerial:   client.CertificateSerial,

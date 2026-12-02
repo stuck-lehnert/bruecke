@@ -18,7 +18,7 @@ type testWireGuard struct {
 	statuses map[string]PeerStatus
 }
 
-func (w testWireGuard) Configure(context.Context, VPNSettings, ...Domain) error { return nil }
+func (w testWireGuard) Configure(context.Context, VPNSettings, []Domain, []Client) error { return nil }
 func (w testWireGuard) ApplyDomainAccess(context.Context, VPNSettings, []Domain, []Client) error {
 	return nil
 }

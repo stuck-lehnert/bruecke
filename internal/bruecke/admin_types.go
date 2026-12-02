@@ -32,6 +32,7 @@ type adminDomainsResponse struct {
 }
 
 type adminClient struct {
+	OutboundVPNID       string     `json:"outbound_vpn_id,omitempty"`
 	Type                string     `json:"type"`
 	SSHFingerprint      string     `json:"ssh_fingerprint,omitempty"`
 	ID                  string     `json:"id"`
@@ -54,8 +55,10 @@ type adminClient struct {
 }
 
 type adminUpdateClientRequest struct {
-	Enabled         *bool    `json:"enabled,omitempty"`
-	RemoteSubnetIDs []string `json:"remote_subnet_ids,omitempty"`
+	Enabled               *bool    `json:"enabled,omitempty"`
+	RemoteSubnetIDs       []string `json:"remote_subnet_ids,omitempty"`
+	OutboundVPNID         *string  `json:"outbound_vpn_id,omitempty"`
+	PreviousOutboundVPNID *string  `json:"previous_outbound_vpn_id,omitempty"`
 }
 
 type adminRemoteSubnetCreateRequest struct {
@@ -84,9 +87,10 @@ type adminCreateGroupRequest struct {
 }
 
 type adminUpdateGroupRequest struct {
-	Name      *string   `json:"name,omitempty"`
-	ClientIDs *[]string `json:"client_ids,omitempty"`
-	GroupIDs  *[]string `json:"group_ids,omitempty"`
+	Name      *string      `json:"name,omitempty"`
+	ClientIDs *[]string    `json:"client_ids,omitempty"`
+	GroupIDs  *[]string    `json:"group_ids,omitempty"`
+	Member    *grantChange `json:"member,omitempty"`
 }
 
 type adminCreateDomainRequest struct {

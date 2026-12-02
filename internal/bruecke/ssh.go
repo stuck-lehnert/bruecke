@@ -19,9 +19,9 @@ import (
 // is no session handler, command interpreter, PTY, subsystem or remote listener.
 type SSHServer struct {
 	config    *ssh.ServerConfig
-	clients   ClientRepository
-	roots     RootRepository
-	remote    RemoteSubnetRepository
+	clients   sshClients
+	roots     sshDomains
+	remote    sshSubnets
 	logger    Logger
 	addresses sshAddressManager
 	dial      func(context.Context, netip.Addr, netip.Addr, uint32) (net.Conn, error)
@@ -35,7 +35,26 @@ type SSHServer struct {
 	wg        sync.WaitGroup
 }
 
-func NewSSHServer(cfg Config, clients ClientRepository, roots RootRepository, remote RemoteSubnetRepository, logger Logger) (*SSHServer, error) {
+type sshClients interface {
+	Clients() []Client
+	Client(id string) (Client, error)
+}
+
+type sshDomains interface {
+	Domains() []Domain
+	Domain(id string) (Domain, error)
+}
+
+type sshSubnets interface {
+	Specs() []RemoteSubnetSpec
+}
+
+type SSHSessions interface {
+	Disconnect(id string)
+	Status(id string) (bool, *time.Time)
+}
+
+func NewSSHServer(cfg Config, clients sshClients, roots sshDomains, remote sshSubnets, logger Logger) (*SSHServer, error) {
 	signer, err := loadSSHHostKey(cfg.SSHHostKeyPath)
 	if err != nil {
 		return nil, fmt.Errorf("SSH host key: %w", err)
@@ -46,7 +65,7 @@ func NewSSHServer(cfg Config, clients ClientRepository, roots RootRepository, re
 	return newSSHServer(signer, clients, roots, remote, logger, sshNetwork{}), nil
 }
 
-func newSSHServer(signer ssh.Signer, clients ClientRepository, roots RootRepository, remote RemoteSubnetRepository, logger Logger, addresses sshAddressManager) *SSHServer {
+func newSSHServer(signer ssh.Signer, clients sshClients, roots sshDomains, remote sshSubnets, logger Logger, addresses sshAddressManager) *SSHServer {
 	s := &SSHServer{
 		clients:   clients,
 		roots:     roots,

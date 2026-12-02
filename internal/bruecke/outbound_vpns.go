@@ -8,7 +8,7 @@ import (
 )
 
 var ErrOutboundVPNNotFound = errors.New("outbound VPN not found")
-var ErrOutboundVPNInUse = errors.New("outbound VPN is still assigned to a domain")
+var ErrOutboundVPNInUse = errors.New("outbound VPN is still assigned to a domain or device")
 
 // OutboundVPN is stored only in the private root store. Admin responses use
 // outboundVPNInfo so the WireGuard private and preshared keys never leave it.
@@ -74,6 +74,38 @@ func (domain Domain) outboundVPNIdentity() string {
 		return domain.OutboundVPNID
 	}
 	return domain.ID
+}
+
+// effectiveOutboundVPN selects an exit for both client configs and public DNS.
+func effectiveOutboundVPN(client Client, home Domain) string {
+	if client.Type == "ssh" {
+		return ""
+	}
+	if client.OutboundVPNID != "" {
+		return client.OutboundVPNID
+	}
+	if home.OutboundVPNEnabled {
+		return home.outboundVPNIdentity()
+	}
+	return ""
+}
+
+func (s *RootStore) hasOutboundVPN(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, exists := s.state.OutboundVPNs[id]
+	return exists
+}
+
+// ResolveClientOutboundVPNs enriches the policy snapshot with private tunnel
+// configs. The state store and the admin API only carry the profile IDs.
+func (s *RootStore) ResolveClientOutboundVPNs(clients []Client) []Client {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range clients {
+		clients[i].outboundVPN = s.state.OutboundVPNs[clients[i].OutboundVPNID].Config
+	}
+	return clients
 }
 
 func (s *RootStore) migrateOutboundVPNsLocked() {

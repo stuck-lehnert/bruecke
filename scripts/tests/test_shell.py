@@ -13,6 +13,9 @@ import unittest
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 STUB = Path(__file__).with_name("stub_command.py")
+MOUNTS_FORMAT = ('{{range .Mounts}}{{.Destination}}{{printf "\\t"}}'
+                 '{{if eq .Type "volume"}}{{.Name}}{{else}}{{.Source}}{{end}}'
+                 '{{printf "\\t%s\\t" .Type}}{{if not .RW}}:ro{{else}}:rw{{end}}{{println}}{{end}}')
 
 
 class ShellScriptTests(unittest.TestCase):
@@ -184,6 +187,7 @@ class ShellScriptTests(unittest.TestCase):
                     "{{range .Config.Env}}{{println .}}{{end}}": ssh_env,
                     "{{.HostConfig.NetworkMode}}": network,
                     "{{.State.Running}}": "true",
+                    MOUNTS_FORMAT: "/data\t/mnt/bruecke\tbind\t:rw",
                     ('{{range $container, $bindings := .HostConfig.PortBindings}}'
                      '{{range $bindings}}{{if .HostIp}}{{.HostIp}}:{{end}}'
                      '{{.HostPort}}:{{$container}}{{println}}{{end}}{{end}}'): existing_ports,
@@ -200,6 +204,71 @@ class ShellScriptTests(unittest.TestCase):
                 if add_mapping:
                     expected.append("8888:8888/tcp")
                 self.assertEqual(published, expected)
+
+    def relaunch(self):
+        return subprocess.run(
+            ["bash", str(SCRIPTS / "relaunch")], cwd=self.root,
+            env={**self.environment, "BRUECKE_RUNTIME": "docker", "BRUECKE_RELAUNCH_PULL": "false"},
+            text=True, capture_output=True, timeout=10,
+        )
+
+    def test_relaunch_migrates_all_mounts_including_anonymous_data_volume(self):
+        self.update_state(relaunch_inspect={
+            MOUNTS_FORMAT: "/data\tlegacy-data-id\tvolume\t:rw\n/certs\t/mnt/certs\tbind\t:ro",
+            "{{range .Config.Env}}{{println .}}{{end}}": "BRUECKE_SSH_ENABLED=false\nADMIN_HASH=hash",
+            "{{range .HostConfig.CapAdd}}{{println .}}{{end}}": "NET_ADMIN",
+        })
+
+        result = self.relaunch()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        wireguard, management = [call for call in self.state()["calls"] if call[:2] == ["docker", "run"]]
+        self.assertEqual(wireguard[-1], "wireguard")
+        self.assertIn("legacy-data-id:/data:rw", wireguard)
+        self.assertIn("/mnt/certs:/certs:ro", wireguard)
+        self.assertIn("NET_ADMIN", wireguard)
+        self.assertEqual(management[-1], "management")
+        self.assertIn("container:bruecke", management)
+        self.assertIn("--volumes-from", management)
+        self.assertIn("ADMIN_HASH=hash", management)
+        self.assertNotIn("NET_ADMIN", management)
+        self.assertNotIn("-v", next(call for call in self.state()["calls"] if call[:2] == ["docker", "rm"]))
+
+    def test_relaunch_refuses_unsafe_data_mount_before_stopping_legacy_container(self):
+        for mount in ("", "/data\tlegacy-data-id\tvolume\t:ro"):
+            with self.subTest(mount=mount):
+                self.update_state(calls=[], relaunch_inspect={MOUNTS_FORMAT: mount})
+                result = self.relaunch()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("not on a writable, persistent mount", result.stderr)
+                self.assertFalse(any(call[:2] == ["docker", "stop"] for call in self.state()["calls"]))
+
+    def test_relaunch_rolls_back_to_legacy_container_if_management_cannot_start(self):
+        self.update_state(
+            relaunch_inspect={MOUNTS_FORMAT: "/data\tlegacy-data-id\tvolume\t:rw"},
+            relaunch_fail_mode="management",
+        )
+        result = self.relaunch()
+        self.assertNotEqual(result.returncode, 0)
+        mutations = [call[1:] for call in self.state()["calls"] if call[1] in ("start", "stop", "rename", "rm")]
+        backup = mutations[1][-1]
+        self.assertTrue(backup.startswith("bruecke.previous."))
+        self.assertEqual(mutations[-4:], [
+            ["rm", "-f", "bruecke-management"], ["rm", "-f", "bruecke"],
+            ["rename", backup, "bruecke"], ["start", "bruecke"],
+        ])
+
+    def test_relaunch_replaces_only_management_in_split_deployment(self):
+        role = '{{index .Config.Labels "io.bruecke.service"}}'
+        self.update_state(
+            relaunch_inspect={"{{.Config.Image}}": "bruecke:test"},
+            relaunch_inspect_by_name={"bruecke": {role: "wireguard"}, "bruecke-management": {role: "management"}},
+        )
+        result = self.relaunch()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.state()["calls"]
+        self.assertEqual([call[-1] for call in calls if call[1] == "stop"], ["bruecke-management"])
+        self.assertEqual([call[-1] for call in calls if call[1] == "run"], ["management"])
+        self.assertIn("wireguard was not restarted", result.stdout)
 
     def test_embedded_shell_programs_pass_static_checks(self):
         count = 0

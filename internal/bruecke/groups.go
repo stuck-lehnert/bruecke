@@ -77,6 +77,34 @@ func (s *Store) AddGroup(name string, now time.Time) (GroupView, error) {
 func (s *Store) UpdateGroup(id string, name *string, clientIDs, groupIDs *[]string) (GroupView, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.updateGroupLocked(id, name, clientIDs, groupIDs)
+}
+
+func (s *Store) UpdateGroupMember(id string, member grantChange) (GroupView, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	group, ok := s.state.Groups[id]
+	if !ok || group.Type != "custom" {
+		return GroupView{}, ErrGroupNotFound
+	}
+	if strings.TrimSpace(member.ID) == "" {
+		return GroupView{}, fmt.Errorf("member ID is required")
+	}
+
+	switch member.Kind {
+	case "peer":
+		ids := member.apply(group.ClientIDs)
+		return s.updateGroupLocked(id, nil, &ids, nil)
+	case "group":
+		ids := member.apply(group.GroupIDs)
+		return s.updateGroupLocked(id, nil, nil, &ids)
+	default:
+		return GroupView{}, fmt.Errorf("invalid group member kind")
+	}
+}
+
+func (s *Store) updateGroupLocked(id string, name *string, clientIDs, groupIDs *[]string) (GroupView, error) {
 	group, ok := s.state.Groups[id]
 	if !ok || group.Type != "custom" {
 		return GroupView{}, ErrGroupNotFound

@@ -90,17 +90,34 @@ if [ "$script_dir" = "$script_path" ]; then
 	script_dir="."
 fi
 repo_dir=$(cd "$script_dir/.." && pwd -P)
+# shellcheck source=scripts/container-pair.sh
+source "$repo_dir/scripts/container-pair.sh"
 runtime=${BRUECKE_RUNTIME:-$(pick_runtime)}
 container_name=${BRUECKE_CONTAINER:-bruecke}
+management_name=${container_name}-management
 stop_timeout=${BRUECKE_RELAUNCH_STOP_TIMEOUT:-20}
-settle_seconds=${BRUECKE_RELAUNCH_SETTLE_SECONDS:-3}
 
 if ! "$runtime" inspect "$container_name" >/dev/null 2>&1; then
 	printf 'container not found: %s\n' "$container_name" >&2
 	exit 1
 fi
 
-image_name=${BRUECKE_IMAGE:-$(inspect_value '{{.Config.Image}}' "$container_name")}
+split=false
+if [ "$(inspect_value '{{index .Config.Labels "io.bruecke.service"}}' "$container_name")" = wireguard ]; then
+	split=true
+fi
+if "$runtime" container inspect "$management_name" >/dev/null 2>&1; then
+	if [ "$split" != true ] || [ "$(inspect_value '{{index .Config.Labels "io.bruecke.service"}}' "$management_name")" != management ]; then
+		printf 'container name already in use: %s\n' "$management_name" >&2
+		exit 1
+	fi
+fi
+
+image_source=$container_name
+if [ "$split" = true ] && "$runtime" container inspect "$management_name" >/dev/null 2>&1; then
+	image_source=$management_name
+fi
+image_name=${BRUECKE_IMAGE:-$(inspect_value '{{.Config.Image}}' "$image_source")}
 if [ -z "$image_name" ] || [ "$image_name" = "<no value>" ]; then
 	image_name=bruecke:latest
 fi
@@ -111,7 +128,7 @@ ports=()
 caps=()
 devices=()
 sysctls=()
-append_lines env_lines "$(inspect_value '{{range .Config.Env}}{{println .}}{{end}}' "$container_name")"
+append_lines env_lines "$(inspect_value '{{range .Config.Env}}{{println .}}{{end}}' "$image_source")"
 append_lines binds "$(inspect_value '{{range .HostConfig.Binds}}{{println .}}{{end}}' "$container_name")"
 # Dollar variables here belong to the Go template.
 # shellcheck disable=SC2016
@@ -122,35 +139,159 @@ append_lines devices "$(inspect_value '{{range .HostConfig.Devices}}{{.PathOnHos
 # shellcheck disable=SC2016
 append_lines sysctls "$(inspect_value '{{range $key, $value := .HostConfig.Sysctls}}{{printf "%s=%s\n" $key $value}}{{end}}' "$container_name")"
 
-if [ "${#binds[@]}" -eq 0 ]; then
-	append_lines binds "$(inspect_value '{{range .Mounts}}{{.Source}}:{{.Destination}}{{if not .RW}}:ro{{end}}{{println}}{{end}}' "$container_name")"
-fi
-has_sysctl net.ipv4.ip_forward || sysctls+=(net.ipv4.ip_forward=1)
-has_sysctl net.ipv6.conf.all.forwarding || sysctls+=(net.ipv6.conf.all.forwarding=1)
-
 network_mode=$(inspect_value '{{.HostConfig.NetworkMode}}' "$container_name")
-restart_name=$(inspect_value '{{.HostConfig.RestartPolicy.Name}}' "$container_name")
-restart_max=$(inspect_value '{{.HostConfig.RestartPolicy.MaximumRetryCount}}' "$container_name")
+restart_name=$(inspect_value '{{.HostConfig.RestartPolicy.Name}}' "$image_source")
+restart_max=$(inspect_value '{{.HostConfig.RestartPolicy.MaximumRetryCount}}' "$image_source")
 privileged=$(inspect_value '{{.HostConfig.Privileged}}' "$container_name")
-user_name=$(inspect_value '{{.Config.User}}' "$container_name")
-workdir=$(inspect_value '{{.Config.WorkingDir}}' "$container_name")
+user_name=$(inspect_value '{{.Config.User}}' "$image_source")
+workdir=$(inspect_value '{{.Config.WorkingDir}}' "$image_source")
 
-printf 'pulling latest source in %s\n' "$repo_dir"
 if [ "${BRUECKE_RELAUNCH_PULL:-true}" != "false" ]; then
+	printf 'pulling latest source in %s\n' "$repo_dir"
 	git -C "$repo_dir" pull --ff-only
 fi
 
 printf 'building image %s\n' "$image_name"
 "$runtime" build -t "$image_name" "$repo_dir"
 
-run_args=(--name "$container_name")
+common_args=()
 if [ -n "$restart_name" ] && [ "$restart_name" != "<no value>" ] && [ "$restart_name" != "no" ]; then
 	if [ "$restart_name" = "on-failure" ] && [ -n "$restart_max" ] && [ "$restart_max" != "0" ] && [ "$restart_max" != "<no value>" ]; then
-		run_args+=(--restart="${restart_name}:${restart_max}")
+		common_args+=(--restart="${restart_name}:${restart_max}")
 	else
-		run_args+=(--restart="$restart_name")
+		common_args+=(--restart="$restart_name")
 	fi
 fi
+if [ -n "$user_name" ] && [ "$user_name" != "<no value>" ]; then
+	common_args+=(--user "$user_name")
+fi
+if [ -n "$workdir" ] && [ "$workdir" != "<no value>" ]; then
+	common_args+=(--workdir "$workdir")
+fi
+for line in "${env_lines[@]}"; do
+	common_args+=(-e "$line")
+done
+
+backup_suffix="previous.$(date +%Y%m%d%H%M%S).$$"
+swap_out() {
+	local name=$1
+	"$runtime" stop -t "$stop_timeout" "$name" >/dev/null
+	if ! "$runtime" rename "$name" "$name.$backup_suffix"; then
+		"$runtime" start "$name" >/dev/null
+		return 1
+	fi
+}
+
+restore_old() {
+	local name=$1
+	printf 'restoring previous container: %s\n' "$name" >&2
+	"$runtime" rename "$name.$backup_suffix" "$name" && "$runtime" start "$name" >/dev/null
+}
+
+if [ "$split" = true ]; then
+	wait_container_ready "$container_name" network-ready
+	if [ "$image_source" = "$management_name" ]; then
+		swap_out "$management_name"
+	fi
+	if ! run_management "$image_name" "${common_args[@]}" || ! wait_container_ready "$management_name" management-ready; then
+		"$runtime" rm -f "$management_name" >/dev/null 2>&1 || true
+		if [ "$image_source" = "$management_name" ]; then
+			restore_old "$management_name"
+		fi
+		exit 1
+	fi
+	if [ "$image_source" = "$management_name" ]; then
+		"$runtime" rm "$management_name.$backup_suffix" >/dev/null
+	fi
+	printf 'management relaunched: %s (%s); wireguard was not restarted\n' "$management_name" "$image_name"
+	exit 0
+fi
+
+# Preserve mounts from both -v and --mount, including anonymous volumes. Do
+# not switch a deployment whose data only exists in its container filesystem.
+mount_destinations=()
+mount_access=()
+while IFS=$'\t' read -r dest source type access; do
+	[ -n "$dest" ] || continue
+	case "$dest" in
+		/run/bruecke|/run/bruecke/*)
+			printf 'legacy mount overlaps the control volume: %s\n' "$dest" >&2
+			exit 1
+			;;
+	esac
+	case "$type" in
+		volume|bind) ;;
+		*) printf 'unsupported legacy mount %s at %s\n' "$type" "$dest" >&2; exit 1 ;;
+	esac
+
+	mount_destinations+=("$dest")
+	mount_access+=("$access")
+	seen=false
+	for bind in "${binds[@]}"; do
+		if [[ "$bind" == *":$dest" || "$bind" == *":$dest:"* ]]; then
+			seen=true
+			break
+		fi
+	done
+	if [ "$seen" = false ]; then
+		binds+=("$source:$dest$access")
+	fi
+done <<<"$(inspect_value '{{range .Mounts}}{{.Destination}}{{printf "\t"}}{{if eq .Type "volume"}}{{.Name}}{{else}}{{.Source}}{{end}}{{printf "\t%s\t" .Type}}{{if not .RW}}:ro{{else}}:rw{{end}}{{println}}{{end}}' "$container_name")"
+
+require_persistent_mount() {
+	local path=${1%/} mode=${2:-:rw} best_match='' access='' index dest
+	# A nested mount takes precedence over a mount of a parent directory.
+	if [[ "$path" = /* && "/$path/" != */../* ]]; then
+		for index in "${!mount_destinations[@]}"; do
+			dest=${mount_destinations[$index]}
+			if [[ "$path" == "$dest" || "$path" == "$dest/"* ]] && [ "${#dest}" -gt "${#best_match}" ]; then
+				best_match=$dest
+				access=${mount_access[$index]}
+			fi
+		done
+	fi
+	if [ "$access" != :rw ] && { [ "$mode" != :ro ] || [ "$access" != :ro ]; }; then
+		printf 'refusing migration: %s is not on a %spersistent mount in %s\n' \
+			"$1" "$(if [ "$mode" = :rw ]; then printf 'writable, '; fi)" "$container_name" >&2
+		exit 1
+	fi
+}
+
+data_dir=$(container_env_value BRUECKE_DATA_DIR)
+require_persistent_mount "${data_dir:-/data}"
+
+for setting in BRUECKE_DB_PATH BRUECKE_ROOT_STORE_PATH BRUECKE_SETTINGS_PATH BRUECKE_REMOTE_SUBNET_STORE_PATH \
+	BRUECKE_SSH_HOST_KEY_PATH BRUECKE_BOOTSTRAP_LOG_TOKEN_PATH BRUECKE_TLS_CACHE_DIR \
+	BRUECKE_BOOTSTRAP_LOG_DIR BRUECKE_VPN_EVENT_DIR; do
+	path=$(container_env_value "$setting")
+	if [ -n "$path" ]; then
+		require_persistent_mount "$path"
+	fi
+done
+
+key_path=$(container_env_value BRUECKE_WG_PRIVATE_KEY_FILE)
+if [ -n "$key_path" ]; then
+	require_persistent_mount "$key_path" :ro
+fi
+
+ca_paths=$(container_env_value BRUECKE_CA_CERTS)
+ca_paths=${ca_paths:-$(container_env_value BRUECKE_CA_CERT)}
+IFS=, read -ra ca_files <<<"$ca_paths"
+for path in "${ca_files[@]}"; do
+	path=${path#"${path%%[![:space:]]*}"}
+	path=${path%"${path##*[![:space:]]}"}
+	if [ -n "$path" ]; then
+		require_persistent_mount "$path" :ro
+	fi
+done
+
+socket_path=$(container_env_value BRUECKE_NETWORK_SOCKET)
+case "$socket_path" in
+	''|/run/bruecke/*) ;;
+	*) require_persistent_mount "$socket_path" ;;
+esac
+
+run_args=(--name "$container_name" --label io.bruecke.service=wireguard "${common_args[@]}")
 if [ "$privileged" = "true" ]; then
 	run_args+=(--privileged)
 fi
@@ -158,21 +299,19 @@ case "$network_mode" in
 	''|'<no value>'|'default'|'bridge') ;;
 	*) run_args+=(--network "$network_mode") ;;
 esac
-if [ -n "$user_name" ] && [ "$user_name" != "<no value>" ]; then
-	run_args+=(--user "$user_name")
-fi
-if [ -n "$workdir" ] && [ "$workdir" != "<no value>" ]; then
-	run_args+=(--workdir "$workdir")
-fi
 for cap in "${caps[@]}"; do
 	run_args+=(--cap-add "$cap")
 done
 for device in "${devices[@]}"; do
 	run_args+=(--device "$device")
 done
-for sysctl in "${sysctls[@]}"; do
-	run_args+=(--sysctl "$sysctl")
-done
+if [ "$network_mode" != host ]; then
+	has_sysctl net.ipv4.ip_forward || sysctls+=(net.ipv4.ip_forward=1)
+	has_sysctl net.ipv6.conf.all.forwarding || sysctls+=(net.ipv6.conf.all.forwarding=1)
+	for sysctl in "${sysctls[@]}"; do
+		run_args+=(--sysctl "$sysctl")
+	done
+fi
 publish_default_ssh_port
 for port in "${ports[@]}"; do
 	run_args+=(-p "$port")
@@ -180,34 +319,20 @@ done
 for bind in "${binds[@]}"; do
 	run_args+=(-v "$bind")
 done
-for line in "${env_lines[@]}"; do
-	run_args+=(-e "$line")
-done
+run_args+=(-v "$container_name-control:/run/bruecke")
 
-backup_name="${container_name}.previous.$(date +%Y%m%d%H%M%S)"
+printf 'migrating %s to separate wireguard and management containers\n' "$container_name"
+swap_out "$container_name"
 
-printf 'swapping container %s\n' "$container_name"
-"$runtime" stop -t "$stop_timeout" "$container_name" >/dev/null
-"$runtime" rename "$container_name" "$backup_name"
-
-restore_old() {
-	printf '%s\n' "new container failed; restoring previous container" >&2
+if ! "$runtime" run -d "${run_args[@]}" "$image_name" wireguard >/dev/null ||
+	! wait_container_ready "$container_name" network-ready ||
+	! run_management "$image_name" "${common_args[@]}" ||
+	! wait_container_ready "$management_name" management-ready; then
+	"$runtime" rm -f "$management_name" >/dev/null 2>&1 || true
 	"$runtime" rm -f "$container_name" >/dev/null 2>&1 || true
-	"$runtime" rename "$backup_name" "$container_name" >/dev/null 2>&1 || true
-	"$runtime" start "$container_name" >/dev/null 2>&1 || true
-}
-
-if ! "$runtime" run -d "${run_args[@]}" "$image_name" >/dev/null; then
-	restore_old
+	restore_old "$container_name"
 	exit 1
 fi
 
-sleep "$settle_seconds"
-if [ "$(inspect_value '{{.State.Running}}' "$container_name")" != "true" ]; then
-	"$runtime" logs "$container_name" >&2 || true
-	restore_old
-	exit 1
-fi
-
-"$runtime" rm "$backup_name" >/dev/null
-printf 'bruecke relaunched: %s (%s)\n' "$container_name" "$image_name"
+"$runtime" rm "$container_name.$backup_suffix" >/dev/null
+printf 'bruecke migrated: %s and %s (%s)\n' "$container_name" "$management_name" "$image_name"

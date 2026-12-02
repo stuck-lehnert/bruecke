@@ -69,8 +69,14 @@ type RemoteSubnetStore struct {
 }
 
 func OpenRemoteSubnetStore(path string) (*RemoteSubnetStore, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, fmt.Errorf("create remote subnet store dir: %w", err)
+	return openRemoteSubnetStore(path, false)
+}
+
+func openRemoteSubnetStore(path string, readOnly bool) (*RemoteSubnetStore, error) {
+	if !readOnly {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return nil, fmt.Errorf("create remote subnet store dir: %w", err)
+		}
 	}
 	store := &RemoteSubnetStore{
 		path: path,
@@ -111,7 +117,7 @@ func OpenRemoteSubnetStore(path string) (*RemoteSubnetStore, error) {
 		}
 		store.state.Subnets[id] = normalized
 	}
-	if changed {
+	if changed && !readOnly {
 		if err := store.saveLocked(); err != nil {
 			return nil, err
 		}

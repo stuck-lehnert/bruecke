@@ -77,7 +77,7 @@ Each enrollment rotates the computer's WireGuard key while retaining its assigne
 
 ## Manage access
 
-The network map is the admin workspace. Domains contain their devices, while groups, remote subnets, and outbound VPNs appear alongside them. An arrow points from the source to the destination; it doesn't indicate current connectivity or grant access in the reverse direction. Dashed grey arrows mark grants disabled at the source device or remote subnet.
+The network map is the admin workspace. Domains contain their devices, while custom groups, remote subnets, and outbound VPNs appear alongside them. An arrow points from the source to the destination; it doesn't indicate current connectivity or grant access in the reverse direction. Dashed grey arrows mark grants disabled at the source device or remote subnet. A membership arrow points from a member to its group. A domain node stands in for its automatically managed group.
 
 Drag the output port on a device, group, or domain onto an eligible destination, then confirm. You can also select the port and destination in turn, including by keyboard. To remove an explicit connection, use the disconnect button in the selected node's **Connections** list. Separate or inherited grants are not removed along with that connection.
 
@@ -88,6 +88,7 @@ From the map you can:
 - Create, rename, edit, and delete domains; set their CA certificate, DNS, search domain, and local-network profiles. Deleting a domain requires the admin password and removal of its enrolled computers and access grants.
 - See enrolled computers, connection status, certificate details, and assigned addresses. Disable, remove, or manually enroll a computer.
 - Grant access to remote subnets by computer or by group. Built-in all-computer and domain groups are available alongside custom groups.
+- Connect a device, domain, or custom group to a custom group to add it as a member. Connect a group to a remote subnet or another domain to grant access to its members.
 - Select a domain and choose **Edit access** to make its VPN network available to selected devices, custom groups, or entire other domains.
 - Inspect uploaded bootstrap logs and seven days of VPN decisions, including the network evidence behind each decision.
 
@@ -105,7 +106,7 @@ With the default full-tunnel configuration, no client changes are needed. For sp
 
 With `BRUECKE_APPLY_WG=true` (the default), bruecke installs the isolation rules before bringing up WireGuard. If its per-interface table already exists after a restart or reconfiguration, bruecke replaces it atomically without changing other firewall tables. The container includes `nft`; native installations need `nftables` and permission to configure it in the WireGuard network namespace. If WireGuard is managed externally (`BRUECKE_APPLY_WG=false`), bruecke does not update the firewall. The operator must enforce both isolation and any access grants.
 
-For an existing managed container, rebuild and replace it with `scripts/relaunch`. If the WireGuard interface survives a daemon restart (for example, on a native installation), take it down before upgrading so the old tunnel does not remain active if setup fails. Setup stops if it cannot install the firewall, if stored domain pools overlap, or if client addresses do not belong to their assigned domain. Clients with valid assignments keep their existing configurations.
+For an existing deployment, see the migration instructions below. If the WireGuard interface survives a network-service restart (for example, on a native installation), take it down before upgrading so the old tunnel does not remain active if setup fails. Setup stops if it cannot install the firewall, if stored domain pools overlap, or if client addresses do not belong to their assigned domain. Clients with valid assignments keep their existing configurations.
 
 ### DNS through the domain gateway
 
@@ -117,17 +118,17 @@ Other queries go to Quad9's malware-blocking DNS over HTTPS by default. To use d
 
 New client profiles use only their own gateway IP as the DNS server (port 53 is implicit), and advertise only their own primary search domain. Update existing profiles to use the proxy. With `BRUECKE_APPLY_WG=false`, the operator must provide DNS on the advertised gateway addresses.
 
-### Outbound WireGuard per domain
+### Outbound WireGuard per domain or device
 
-Choose **Add → Add VPN exit** and paste a WireGuard configuration. An exit can be saved without connecting it to a domain. To use it, connect a domain's output port to the exit on the map. A domain can use one exit at a time; multiple domains can share the same exit. Existing outbound VPN configurations are moved to their own nodes on upgrade and stay connected to their domains.
+Choose **Add → Add VPN exit** and paste a WireGuard configuration. An exit can be saved without connecting it to a domain or device. To use it, connect a domain's or WireGuard device's output port to the exit on the map. Each domain or device can use one exit at a time, and multiple domains and devices can share the same exit. A device's own exit overrides its domain's exit. Removing the device's connection makes it inherit the domain's exit again. Existing outbound VPN configurations are moved to their own nodes on upgrade and stay connected to their domains.
 
-Brücke routes the connected domain's internet traffic, including requests to the global secure DNS upstreams, through the exit. Routes between WireGuard devices and to existing remote subnets still follow their access grants. DNS for configured search domains still goes to those domains' resolvers.
+Brücke routes each device's internet traffic, including requests to the global secure DNS upstreams, through its effective exit. Routes between WireGuard devices and to existing remote subnets still follow their access grants. DNS for configured search domains still goes to those domains' resolvers.
 
-Use a single `[Peer]` with an `Endpoint` and at least one default route in `AllowedIPs` (`0.0.0.0/0` or `::/0`) with a matching `[Interface] Address`. Brücke manages routes and DNS itself and does not execute `wg-quick` hooks. If the profile lists both default routes but provides only an IPv4 tunnel address, Brücke accepts it as an IPv4-only exit and blocks IPv6 internet traffic for that domain. An IPv6-only exit likewise blocks IPv4 internet traffic. There is no fallback to the normal internet connection when the tunnel is down. Disconnect the domain from its exit to restore normal routing.
+Use a single `[Peer]` with an `Endpoint` and at least one default route in `AllowedIPs` (`0.0.0.0/0` or `::/0`) with a matching `[Interface] Address`. Brücke manages routes and DNS itself and does not execute `wg-quick` hooks. If the profile lists both default routes but provides only an IPv4 tunnel address, Brücke accepts it as an IPv4-only exit and blocks IPv6 internet traffic for devices using that exit. An IPv6-only exit likewise blocks IPv4 internet traffic. There is no fallback to the domain's exit or the normal internet connection when a device's own exit is down.
 
 The endpoint's IP family is independent of the traffic inside the tunnel. An IPv4 endpoint can carry IPv6 traffic if your provider assigns an IPv6 tunnel address and the profile includes `::/0`. Private domain and remote-network access still follow their own access rules.
 
-This feature requires managed WireGuard (`BRUECKE_APPLY_WG=true`) and IP forwarding. If you have disabled Brücke's internet gateway setup, enable forwarding in the WireGuard network namespace yourself. New profiles for these domains are full-tunnel; update any existing split-tunnel profiles so client traffic actually reaches Brücke. Treat the uploaded configuration and the server's domain store as confidential: the configuration contains a private key. The admin API does not return it.
+This feature requires managed WireGuard (`BRUECKE_APPLY_WG=true`) and IP forwarding. If you have disabled Brücke's internet gateway setup, enable forwarding in the WireGuard network namespace yourself. New profiles for devices with an exit are full-tunnel; update any existing split-tunnel profiles so client traffic actually reaches Brücke. Treat the uploaded configuration and the server's domain store as confidential: the configuration contains a private key. The admin API does not return it.
 
 ## Deployment options
 
@@ -141,7 +142,33 @@ To rebuild and replace a deployment created by that helper:
 scripts/relaunch
 ```
 
-`scripts/relaunch` pulls with `git pull --ff-only` by default, rebuilds the image, and preserves the container's settings and data mount. To stop the container and remove its image, run `scripts/cleanup`. The cleanup script asks separately before deleting persistent data.
+`scripts/relaunch` pulls with `git pull --ff-only` by default, rebuilds the image, and replaces only the management container once the services are split. WireGuard peers, DNS, SSH sessions, and remote tunnels stay up; the web UI and enrollment are briefly unavailable. Use `BRUECKE_CONTAINER` for a custom container name. `scripts/cleanup` stops both containers and asks separately before deleting persistent data.
+
+#### Migrate a single-container installation
+
+Back up the existing `/data` mount (including an external TLS cache or other custom data paths, if configured). From a checkout at `0bdef44d2d30c71fb08b2a713692a5fad8e97ae7`, **pull before running** `scripts/relaunch`:
+
+```sh
+git pull --ff-only && BRUECKE_RELAUNCH_PULL=false scripts/relaunch
+```
+
+The legacy script can only launch one container. If it is already running when it pulls the new image, that image still supports standalone mode and uses the existing data; run the updated script once more to perform the split. The updated script reuses the existing mounts, ports and environment, checks readiness of both new containers, and restores the previous container if startup fails. Existing settings, peers, keys, and profiles remain in place. The first split briefly interrupts VPN traffic; subsequent management-only updates do not restart WireGuard.
+
+### Compose
+
+Put your Brücke environment settings in `.env` (or set `BRUECKE_ENV_FILE`). The default `compose.yaml` publishes HTTP on 8080 for a reverse proxy, SSH on 8888, and WireGuard on UDP 51820. `BRUECKE_DATA_MOUNT` defaults to `./data`. On a fresh Compose installation:
+
+```sh
+docker compose up -d --build
+```
+
+Only `wireguard` gets `NET_ADMIN` and the tunnel device. `management` shares its network namespace and uses a private Unix socket for network changes. To deploy a management update without replacing the network container:
+
+```sh
+docker compose up -d --build --no-deps management
+```
+
+An update to the packet path, DNS, SSH, or the network control protocol itself needs a network-service update. Recreate both services together for such updates; that interrupts existing connections.
 
 ### Existing reverse proxy
 

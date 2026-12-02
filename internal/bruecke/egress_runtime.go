@@ -18,11 +18,27 @@ type domainEgressRuntime struct {
 	applied map[string]string
 }
 
-func domainEgressSpecs(inbound string, domains []Domain) ([]domainEgress, error) {
+func domainEgressSpecs(inbound string, domains []Domain, clients ...Client) ([]domainEgress, error) {
 	var specs []domainEgress
 	profiles := make(map[string]int)
 	marks := make(map[uint32]bool)
 	devices := make(map[string]bool)
+	ensure := func(id, raw string) (int, error) {
+		if index, exists := profiles[id]; exists {
+			return index, nil
+		}
+		dev, mark := domainEgressIdentity(inbound, id)
+		if dev == inbound || devices[dev] || marks[mark] {
+			return 0, fmt.Errorf("outbound VPN interface or routing table collision")
+		}
+
+		index := len(specs)
+		marks[mark], devices[dev] = true, true
+		profiles[id] = index
+		specs = append(specs, domainEgress{device: dev, mark: mark, raw: raw})
+		return index, nil
+	}
+
 	for _, domain := range domains {
 		if !domain.OutboundVPNEnabled {
 			continue
@@ -31,18 +47,31 @@ func domainEgressSpecs(inbound string, domains []Domain) ([]domainEgress, error)
 		if err != nil {
 			return nil, err
 		}
-		id := domain.outboundVPNIdentity()
-		if index, exists := profiles[id]; exists {
-			specs[index].pools = append(specs[index].pools, v4, v6)
+		index, err := ensure(domain.outboundVPNIdentity(), domain.outboundVPN)
+		if err != nil {
+			return nil, err
+		}
+		specs[index].pools = append(specs[index].pools, v4, v6)
+	}
+
+	for _, client := range clients {
+		if client.Disabled || client.Type == "ssh" || client.OutboundVPNID == "" {
 			continue
 		}
-		dev, mark := domainEgressIdentity(inbound, id)
-		if dev == inbound || devices[dev] || marks[mark] {
-			return nil, fmt.Errorf("outbound VPN interface or routing table collision")
+		index, err := ensure(client.OutboundVPNID, client.outboundVPN)
+		if err != nil {
+			return nil, err
 		}
-		marks[mark], devices[dev] = true, true
-		profiles[id] = len(specs)
-		specs = append(specs, domainEgress{device: dev, mark: mark, pools: []netip.Prefix{v4, v6}, raw: domain.outboundVPN})
+		for _, ip := range []string{client.IP, client.IPv6} {
+			if ip == "" {
+				continue
+			}
+			addr, err := netip.ParseAddr(ip)
+			if err != nil {
+				return nil, fmt.Errorf("invalid outbound VPN source address for client %s: %w", client.ID, err)
+			}
+			specs[index].hosts = append(specs[index].hosts, netip.PrefixFrom(addr, addr.BitLen()))
+		}
 	}
 	return specs, nil
 }

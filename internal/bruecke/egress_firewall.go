@@ -14,8 +14,13 @@ import (
 type domainEgress struct {
 	device string
 	mark   uint32
+	hosts  []netip.Prefix
 	pools  []netip.Prefix
 	raw    string
+}
+
+func (spec domainEgress) sources() []netip.Prefix {
+	return slices.Concat(spec.hosts, spec.pools)
 }
 
 func domainEgressIdentity(inbound, id string) (string, uint32) {
@@ -71,6 +76,12 @@ func domainEgressRules(table, inbound string, specs []domainEgress, vpn4, vpn6 [
 	for _, pool := range vpn6 {
 		fmt.Fprintf(&rules, "\t\tip6 daddr %s return\n", pool)
 	}
+	// An individual device overrides every domain pool, regardless of tunnel order.
+	for _, spec := range specs {
+		for _, host := range spec.hosts {
+			fmt.Fprintf(&rules, "\t\t%s saddr %s meta mark set %d return\n", nftIPFamily(host.Addr()), host, spec.mark)
+		}
+	}
 	for _, spec := range specs {
 		for _, pool := range spec.pools {
 			if pool.IsValid() {
@@ -85,8 +96,13 @@ func domainEgressRules(table, inbound string, specs []domainEgress, vpn4, vpn6 [
 		// initial setup or if Linux removes the tunnel's routes.
 		fmt.Fprintf(&rules, "\t\tiifname %q meta mark %d oifname != %q counter drop\n", inbound, spec.mark, spec.device)
 	}
+	// A recognized mark has passed the interface check above; do not subject
+	// it to another tunnel's overlapping source guard.
 	for _, spec := range specs {
-		for _, pool := range spec.pools {
+		fmt.Fprintf(&rules, "\t\tiifname %q meta mark %d return\n", inbound, spec.mark)
+	}
+	for _, spec := range specs {
+		for _, pool := range spec.sources() {
 			if !pool.IsValid() {
 				continue
 			}
@@ -117,7 +133,7 @@ func domainEgressRules(table, inbound string, specs []domainEgress, vpn4, vpn6 [
 
 	rules.WriteString("\tchain postrouting {\n\t\ttype nat hook postrouting priority srcnat - 1; policy accept;\n")
 	for _, spec := range specs {
-		for _, pool := range spec.pools {
+		for _, pool := range spec.sources() {
 			if pool.IsValid() {
 				fmt.Fprintf(&rules, "\t\toifname %q %s saddr %s masquerade\n", spec.device, nftIPFamily(pool.Addr()), pool)
 			}

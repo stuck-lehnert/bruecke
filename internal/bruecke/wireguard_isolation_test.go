@@ -95,7 +95,7 @@ func TestWireGuardConfigureRequiresDomainFirewall(t *testing.T) {
 	wg := NewScriptWireGuard(Config{ApplyWireGuard: true, WGInterface: "wg0", WGUpScript: wgUp}, nil)
 	settings := VPNSettings{WGCIDR: "10.77.0.0/24", WGServerIP: "10.77.0.1", WGIPv6CIDR: "fd77::/64", WGIPv6ServerIP: "fd77::1"}
 
-	if err := wg.Configure(context.Background(), settings); err == nil || !strings.Contains(err.Error(), "domain isolation") {
+	if err := wg.Configure(context.Background(), settings, nil, nil); err == nil || !strings.Contains(err.Error(), "domain isolation") {
 		t.Fatalf("expected firewall installation error, got %v", err)
 	}
 	commands, err := os.ReadFile(logFile)
@@ -104,7 +104,7 @@ func TestWireGuardConfigureRequiresDomainFirewall(t *testing.T) {
 	}
 
 	writeScript("nft", `echo nft >> "$BRUECKE_TEST_COMMANDS"; cat >/dev/null`)
-	if err := wg.Configure(context.Background(), settings); err != nil {
+	if err := wg.Configure(context.Background(), settings, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	commands, err = os.ReadFile(logFile)

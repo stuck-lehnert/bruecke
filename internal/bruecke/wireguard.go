@@ -12,7 +12,7 @@ import (
 )
 
 type WireGuard interface {
-	Configure(ctx context.Context, settings VPNSettings, domains ...Domain) error
+	Configure(ctx context.Context, settings VPNSettings, domains []Domain, clients []Client) error
 	Reconfigure(ctx context.Context, previous, next VPNSettings, domains []Domain, clients []Client) error
 	ApplyDomainAccess(ctx context.Context, settings VPNSettings, domains []Domain, clients []Client) error
 	RotatePeer(ctx context.Context, oldPublicKey, newPublicKey, allowedIP string, enabled bool) error
@@ -44,7 +44,7 @@ func (w *ScriptWireGuard) SetDNSProxy(proxy *DNSProxy) {
 	proxy.inbound = w.cfg.WGInterface
 }
 
-func (w *ScriptWireGuard) Configure(ctx context.Context, settings VPNSettings, domains ...Domain) error {
+func (w *ScriptWireGuard) Configure(ctx context.Context, settings VPNSettings, domains []Domain, clients []Client) error {
 	if !w.cfg.ApplyWireGuard {
 		return nil
 	}
@@ -55,7 +55,7 @@ func (w *ScriptWireGuard) Configure(ctx context.Context, settings VPNSettings, d
 	if err := installWireGuardDomainIsolation(ctx, w.cfg.WGInterface, networks, ipv6Networks); err != nil {
 		return err
 	}
-	specs, err := domainEgressSpecs(w.cfg.WGInterface, domains)
+	specs, err := domainEgressSpecs(w.cfg.WGInterface, domains, clients...)
 	if err != nil {
 		return err
 	}
@@ -92,7 +92,7 @@ func (w *ScriptWireGuard) Reconfigure(ctx context.Context, previous, next VPNSet
 		if w.dns != nil {
 			w.dns.Close()
 		}
-		if err := w.Configure(ctx, next, domains...); err != nil {
+		if err := w.Configure(ctx, next, domains, clients); err != nil {
 			return err
 		}
 	}
@@ -115,7 +115,7 @@ func (w *ScriptWireGuard) ApplyDomainAccess(ctx context.Context, settings VPNSet
 		err = installWireGuardDomainIsolation(ctx, w.cfg.WGInterface, ipv4, ipv6, grants...)
 	}
 	if err == nil {
-		specs, err := domainEgressSpecs(w.cfg.WGInterface, domains)
+		specs, err := domainEgressSpecs(w.cfg.WGInterface, domains, clients...)
 		if err != nil {
 			return err
 		}

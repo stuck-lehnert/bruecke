@@ -113,9 +113,14 @@ def run_command(command, arguments, state):
         if arguments[0] == "inspect":
             if "relaunch_inspect" in state:
                 if arguments[1] == "--format":
-                    print(state["relaunch_inspect"].get(arguments[2], ""))
+                    by_name = state.get("relaunch_inspect_by_name", {}).get(arguments[3], {})
+                    print(by_name.get(arguments[2], state["relaunch_inspect"].get(arguments[2], "")))
             else:
                 print("fd89:89::10" if "GlobalIPv6Address" in " ".join(arguments) else "10.231.0.10")
+        elif arguments[:2] == ["container", "inspect"] and "relaunch_inspect" in state:
+            return int(arguments[2] not in state.get("relaunch_inspect_by_name", {}))
+        elif arguments[0] == "run" and arguments[-1] == state.get("relaunch_fail_mode"):
+            return 1
         elif "wg genkey" in shell_source:
             print("server-key")
         elif "htpasswd" in shell_source:

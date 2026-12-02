@@ -52,7 +52,23 @@ func (s *Server) handleAdminGroup(w http.ResponseWriter, r *http.Request) {
 		s.domainPolicyMu.Lock()
 		defer s.domainPolicyMu.Unlock()
 
-		group, err := s.store.UpdateGroup(id, req.Name, req.ClientIDs, req.GroupIDs)
+		var group GroupView
+		var err error
+		if req.Member != nil {
+			if req.Name != nil || req.ClientIDs != nil || req.GroupIDs != nil {
+				http.Error(w, "a membership change cannot be combined with a group edit", http.StatusBadRequest)
+				return
+			}
+			if domainID, isDomain := strings.CutPrefix(req.Member.ID, "domain:"); req.Member.Kind == "group" && isDomain && !req.Member.Remove {
+				if _, err := s.domain(domainID); err != nil {
+					http.Error(w, "unknown member domain", http.StatusBadRequest)
+					return
+				}
+			}
+			group, err = s.store.UpdateGroupMember(id, *req.Member)
+		} else {
+			group, err = s.store.UpdateGroup(id, req.Name, req.ClientIDs, req.GroupIDs)
+		}
 		if err != nil {
 			if errors.Is(err, ErrGroupNotFound) {
 				http.NotFound(w, r)

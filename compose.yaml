@@ -1,0 +1,47 @@
+services:
+  wireguard:
+    image: ${BRUECKE_WIREGUARD_IMAGE:-bruecke:wireguard}
+    build: .
+    command: [wireguard]
+    restart: unless-stopped
+    cap_add: [NET_ADMIN]
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    sysctls:
+      net.ipv4.ip_forward: '1'
+      net.ipv6.conf.all.forwarding: '1'
+    env_file: ${BRUECKE_ENV_FILE:-.env}
+    ports:
+      - ${BRUECKE_HTTP_PUBLISH:-8080:8080/tcp}
+      - ${BRUECKE_SSH_PUBLISH:-8888:8888/tcp}
+      - ${BRUECKE_WG_PUBLISH:-51820:51820/udp}
+    volumes:
+      - ${BRUECKE_DATA_MOUNT:-./data}:/data
+      - control:/run/bruecke
+    healthcheck:
+      test: [CMD, /usr/local/bin/bruecked, network-ready]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  management:
+    image: ${BRUECKE_MANAGEMENT_IMAGE:-bruecke:management}
+    build: .
+    command: [management]
+    restart: unless-stopped
+    network_mode: service:wireguard
+    depends_on:
+      wireguard:
+        condition: service_healthy
+    env_file: ${BRUECKE_ENV_FILE:-.env}
+    volumes:
+      - ${BRUECKE_DATA_MOUNT:-./data}:/data
+      - control:/run/bruecke
+    healthcheck:
+      test: [CMD, /usr/local/bin/bruecked, management-ready]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+volumes:
+  control:

@@ -22,7 +22,11 @@ func (s *Server) domainPolicyClients() []Client {
 	if s.store == nil {
 		return nil
 	}
-	return s.store.Clients()
+	clients := s.store.Clients()
+	if s.roots != nil {
+		return s.roots.ResolveClientOutboundVPNs(clients)
+	}
+	return clients
 }
 
 func (s *Server) applyDomainAccess(w http.ResponseWriter, r *http.Request) bool {

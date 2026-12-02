@@ -144,7 +144,7 @@ func allowedIPsWithDomainAccess(base string, domains []Domain, clients []Client,
 			routedDomains[domain.ID] = true
 		}
 		if domain.ID == client.DomainID {
-			if domain.OutboundVPNEnabled {
+			if effectiveOutboundVPN(client, domain) != "" {
 				// Capture both families, even if the exit can carry only one.
 				// Brücke drops unsupported Internet traffic instead of letting
 				// clients send it outside the VPN.
