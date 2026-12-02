@@ -181,3 +181,32 @@ reaches "$b" 10.77.0.2
 ip -4 rule del pref 11000 fwmark "$mark" lookup "$mark"
 blocked "$a" 192.0.2.2
 reaches "$b" 192.0.2.2
+
+# Switch to an IPv6-only exit. It also has no route back to the client
+# pool, so a reply proves IPv6 masquerading as well as policy routing.
+ip addr add 2001:db8:1::1/64 dev vpn-exit nodad
+in_peer "$exit_peer" ip -6 route del default
+in_peer "$exit_peer" ip addr del 2001:db8:1::2/128 dev eth0
+in_peer "$exit_peer" ip addr add 2001:db8:1::2/64 dev eth0 nodad
+in_peer "$exit_peer" ip addr add 2001:db8::2/128 dev lo nodad
+
+# The simulated exit uses Ethernet, unlike WireGuard. Avoid NDP on this
+# link because the exit's input policy drops unsolicited packets.
+router_mac=$(ip -o link show dev vpn-exit | awk -F 'link/ether ' '{split($2, fields, " "); print fields[1]}')
+exit_mac=$(in_peer "$exit_peer" ip -o link show dev eth0 | awk -F 'link/ether ' '{split($2, fields, " "); print fields[1]}')
+ip -6 neigh replace 2001:db8:1::2 lladdr "$exit_mac" nud permanent dev vpn-exit
+in_peer "$exit_peer" ip -6 neigh replace 2001:db8:1::1 lladdr "$router_mac" nud permanent dev eth0
+
+ip -4 route del default via 198.51.100.2 dev vpn-exit table "$mark" metric 100
+ip -4 rule add pref 11000 fwmark "$mark" lookup "$mark"
+ip -6 route add default via 2001:db8:1::2 dev vpn-exit table "$mark" metric 100
+
+ip addr del 2001:db8::1/64 dev outside
+reaches "$a" 2001:db8::2
+blocked "$b" 2001:db8::2
+blocked "$a" 192.0.2.2
+ip addr add 2001:db8::1/64 dev outside nodad
+reaches "$b" 2001:db8::2
+
+ip -6 rule del pref 11000 fwmark "$mark" lookup "$mark"
+blocked "$a" 2001:db8::2

@@ -30,7 +30,7 @@ export default {
   'ui.outbound_vpn_configured': 'Configured',
   'ui.outbound_vpn_config': 'WireGuard configuration',
   'ui.outbound_vpn_help':
-    'Paste a WireGuard configuration with a default route. Leave blank to keep the saved configuration. Private keys are not displayed again.',
+    'Paste a WireGuard configuration with at least one default route and matching tunnel address. Internet traffic for either IP version is blocked unless both are present for that version. Leave blank to keep the saved configuration. Private keys are not displayed again.',
   'ui.outbound_vpn_remove': 'Remove saved outbound VPN',
   'ui.template_path_spaced': ' Template path: ',
   'ui.type_spaced': ' Type ',

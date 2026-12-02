@@ -41,7 +41,6 @@ func TestParseEgressConfig(t *testing.T) {
 	for _, test := range []struct{ name, old, replacement string }{
 		{"hook", "Table = off", "PostUp = must-not-run"},
 		{"no default", "0.0.0.0/0, ::/0", "192.0.2.0/24"},
-		{"missing family address", "192.0.2.2/32, 2001:db8::2/128", "192.0.2.2/32"},
 		{"invalid key", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAE=", "not-a-key"},
 		{"invalid endpoint", "[2001:db8::1]:51820", "vpn.example:0"},
 	} {
@@ -51,9 +50,57 @@ func TestParseEgressConfig(t *testing.T) {
 			}
 		})
 	}
+}
 
-	if err := validateOutboundVPN(strings.Replace(testEgressConfig, "0.0.0.0/0, ::/0", "0.0.0.0/0", 1)); err != nil {
-		t.Fatalf("IPv4-only exit should be supported: %v", err)
+func TestParseEgressConfigTunnelAddressesWithIPv4Endpoint(t *testing.T) {
+	const dualStackAddresses = "Address = 192.0.2.2/32, 2001:db8::2/128"
+	const dualStackRoutes = "AllowedIPs = 0.0.0.0/0, ::/0"
+	const ipv4Endpoint = "Endpoint = 198.51.100.1:51820"
+
+	tests := []struct {
+		name    string
+		address string
+		route   string
+		want    string
+	}{
+		{"missing IPv6 address", "10.2.0.2/32", "0.0.0.0/0, ::/0", "0.0.0.0/0"},
+		{"missing IPv4 address", "2001:db8::2/128", "0.0.0.0/0, ::/0", "::/0"},
+		{"IPv4 only", "192.0.2.2/32", "0.0.0.0/0", "0.0.0.0/0"},
+		{"IPv6 only", "2001:db8::2/128", "::/0", "::/0"},
+		{"dual stack", "192.0.2.2/32, 2001:db8::2/128", "0.0.0.0/0, ::/0", "0.0.0.0/0, ::/0"},
+		{"no matching default", "192.0.2.2/32", "192.0.2.0/24, ::/0", ""},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			raw := strings.Replace(testEgressConfig, dualStackAddresses, "Address = "+test.address, 1)
+			raw = strings.Replace(raw, dualStackRoutes, "AllowedIPs = "+test.route, 1)
+			raw = strings.Replace(raw, "Endpoint = [2001:db8::1]:51820", ipv4Endpoint, 1)
+
+			config, err := parseEgressConfig(raw)
+			if test.want == "" {
+				if err == nil || !strings.Contains(err.Error(), "with a matching [Interface] Address") {
+					t.Fatalf("expected error about missing matching tunnel address, got %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			want4 := strings.Contains(test.want, "0.0.0.0/0")
+			want6 := strings.Contains(test.want, "::/0")
+			if config.default4 != want4 || config.default6 != want6 {
+				t.Fatalf("IPv4 and IPv6 routes = %t and %t, want %t and %t", config.default4, config.default6, want4, want6)
+			}
+			if !strings.Contains(config.wireguard, ipv4Endpoint) {
+				t.Fatal("expected the original IPv4 endpoint in the native configuration")
+			}
+			_, nativeRoutes, _ := strings.Cut(config.wireguard, "\nAllowedIPs = ")
+			line, _, _ := strings.Cut(nativeRoutes, "\n")
+			if line != test.want {
+				t.Errorf("native AllowedIPs = %q, want %q", line, test.want)
+			}
+		})
 	}
 }
 

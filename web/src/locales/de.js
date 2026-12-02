@@ -29,7 +29,7 @@ export default {
   'ui.outbound_vpn_configured': 'Konfiguriert',
   'ui.outbound_vpn_config': 'WireGuard-Konfiguration',
   'ui.outbound_vpn_help':
-    'WireGuard-Konfiguration mit Standardroute einfügen. Leer lassen, um die gespeicherte Konfiguration beizubehalten. Private Schlüssel werden nicht erneut angezeigt.',
+    'WireGuard-Konfiguration mit mindestens einer Standardroute und passender Tunneladresse einfügen. Ohne passende Route und Adresse wird der Internetverkehr der jeweiligen IP-Version blockiert. Leer lassen, um die gespeicherte Konfiguration beizubehalten. Private Schlüssel werden nicht erneut angezeigt.',
   'ui.outbound_vpn_remove': 'Gespeicherten ausgehenden VPN entfernen',
   'ui.template_path_spaced': ' Vorlagenpfad: ',
   'ui.type_spaced': ' Typ ',

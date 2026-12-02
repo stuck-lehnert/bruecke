@@ -115,6 +115,9 @@ func allowedIPsWithDomainAccess(base string, domains []Domain, clients []Client,
 		}
 		if domain.ID == client.DomainID {
 			if domain.OutboundVPNEnabled {
+				// Capture both families, even if the exit can carry only one.
+				// Brücke drops unsupported Internet traffic instead of letting
+				// clients send it outside the VPN.
 				base = "0.0.0.0/0, ::/0"
 			}
 			// The receiving peer needs routes to the source pools too: WireGuard

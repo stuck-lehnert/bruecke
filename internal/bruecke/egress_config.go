@@ -32,6 +32,7 @@ func validateOutboundVPN(raw string) error {
 // input to wg-quick, which executes hooks and modifies the host's default routes.
 func parseEgressConfig(raw string) (egressConfig, error) {
 	var config egressConfig
+	var allowedIPs []netip.Prefix
 	var section string
 	var native strings.Builder
 	seen := make(map[string]bool)
@@ -70,14 +71,11 @@ func parseEgressConfig(raw string) (egressConfig, error) {
 						return invalid()
 					}
 					config.addresses = append(config.addresses, prefix)
-				} else if prefix.Bits() == 0 {
-					config.default4 = config.default4 || prefix.Addr().Is4()
-					config.default6 = config.default6 || prefix.Addr().Is6()
+				} else {
+					allowedIPs = append(allowedIPs, prefix.Masked())
 				}
 			}
-			if key == "Address" {
-				continue
-			}
+			continue
 		case "[Interface]DNS", "[Interface]Table":
 			// Brücke manages DNS and policy routing independently of wg-quick.
 			continue
@@ -109,18 +107,38 @@ func parseEgressConfig(raw string) (egressConfig, error) {
 		fmt.Fprintf(&native, "%s = %s\n", key, value)
 	}
 
-	if !seen["[Interface]PrivateKey"] || !seen["[Peer]PublicKey"] || !seen["[Peer]Endpoint"] || (!config.default4 && !config.default6) {
-		return egressConfig{}, fmt.Errorf("outbound WireGuard requires private and peer public keys, an endpoint and at least one default AllowedIPs route")
+	if !seen["[Interface]PrivateKey"] || !seen["[Peer]PublicKey"] || !seen["[Peer]Endpoint"] {
+		return egressConfig{}, fmt.Errorf("outbound WireGuard requires private and peer public keys and an endpoint")
 	}
+
 	var address4, address6 bool
 	for _, address := range config.addresses {
 		address4 = address4 || address.Addr().Is4()
 		address6 = address6 || address.Addr().Is6()
 	}
-	if (config.default4 && !address4) || (config.default6 && !address6) {
-		return egressConfig{}, fmt.Errorf("outbound WireGuard requires an interface address for each default route")
+
+	// An endpoint can carry either IP family, but Brücke needs a local tunnel
+	// address for masquerading. Without a usable default the policy table
+	// keeps only its blackhole route for that family.
+	var usableAllowedIPs []string
+	for _, prefix := range allowedIPs {
+		ipv4 := prefix.Addr().Is4()
+		if (ipv4 && !address4) || (!ipv4 && !address6) {
+			continue
+		}
+
+		usableAllowedIPs = append(usableAllowedIPs, prefix.String())
+		if prefix.Bits() == 0 {
+			config.default4 = config.default4 || ipv4
+			config.default6 = config.default6 || !ipv4
+		}
 	}
 
+	if !config.default4 && !config.default6 {
+		return egressConfig{}, fmt.Errorf("outbound WireGuard requires at least one default AllowedIPs route (0.0.0.0/0 or ::/0) with a matching [Interface] Address")
+	}
+
+	fmt.Fprintf(&native, "AllowedIPs = %s\n", strings.Join(usableAllowedIPs, ", "))
 	config.wireguard = native.String()
 	return config, nil
 }
