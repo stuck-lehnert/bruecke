@@ -89,7 +89,6 @@ export function PeersPanel({
                 <PillList>
                   <Pill>{isSSH ? 'SSH' : 'WireGuard'}</Pill>
                   {client.domain_name && <Pill>{client.domain_name}</Pill>}
-                  {client.ip && <Pill>{client.ip}</Pill>}
                 </PillList>
               }
               actions={
@@ -129,13 +128,14 @@ export function PeersPanel({
             >
               {expanded && (
                 <div className="accordion-detail">
-                  <DetailGrid compact>
+                  <DetailGrid compact={!selection}>
                     <dt>{t('ssh.client_type')}</dt>
                     <dd>{isSSH ? 'SSH' : 'WireGuard'}</dd>
                     <dt>{t('ui.ipv4_ipv6')}</dt>
-                    <dd>
-                      {client.ip || '—'}
-                      {client.ipv6 ? ` / ${client.ipv6}` : ''}
+                    <dd className="detail-addresses">
+                      {client.ip && <code>{client.ip}</code>}
+                      {client.ipv6 && <code>{client.ipv6}</code>}
+                      {!client.ip && !client.ipv6 && '—'}
                     </dd>
                     {!isSSH && (
                       <>
@@ -150,7 +150,7 @@ export function PeersPanel({
                         : t('ui.never')}
                     </dd>
                     <dt>{t('ui.updated')}</dt>
-                    <dd>{formatDate(client.updated_at)}</dd>
+                    <dd>{client.updated_at ? formatDate(client.updated_at) : '—'}</dd>
                     <dt>{t('ui.groups')}</dt>
                     <dd>
                       {client.group_ids?.length
@@ -163,12 +163,20 @@ export function PeersPanel({
                         ? allowedSubnets.map((subnet) => subnet.name).join(', ')
                         : t('ui.none')}
                     </dd>
-                    <dt>{t('ui.public_key')}</dt>
-                    <dd>{client.public_key || t('ui.unknown')}</dd>
+                    <dt className="detail-wide">{t('ui.public_key')}</dt>
+                    <dd className="detail-wide detail-key">
+                      {client.public_key ? <code>{client.public_key}</code> : t('ui.unknown')}
+                    </dd>
                     {isSSH && (
                       <>
-                        <dt>{t('ssh.fingerprint')}</dt>
-                        <dd>{client.ssh_fingerprint || t('ui.unknown')}</dd>
+                        <dt className="detail-wide">{t('ssh.fingerprint')}</dt>
+                        <dd className="detail-wide detail-key">
+                          {client.ssh_fingerprint ? (
+                            <code>{client.ssh_fingerprint}</code>
+                          ) : (
+                            t('ui.unknown')
+                          )}
+                        </dd>
                       </>
                     )}
                   </DetailGrid>

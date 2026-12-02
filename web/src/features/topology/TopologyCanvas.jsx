@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { t } from '../../i18n.jsx'
-import { connectionPath, fitView, peerDisabled, zoomAt } from './topology.js'
+import { connectionPath, fitView, focusView, peerDisabled, zoomAt } from './topology.js'
+import { changeConnection } from './connections.js'
 
 const icons = {
   domain: (
@@ -72,7 +73,7 @@ export function MapIcon({ name }) {
 }
 
 export function nodeTitle(node) {
-  return node.kind === 'egress' ? t('ui.outbound_vpn') : node.label
+  return node.label
 }
 
 function nodeSubtitle(node) {
@@ -82,10 +83,56 @@ function nodeSubtitle(node) {
     return [entry.type === 'ssh' ? 'SSH' : 'WireGuard', entry.ip].filter(Boolean).join(' · ')
   if (kind === 'remote')
     return [entry.subnets?.[0], entry.config_type?.toUpperCase()].filter(Boolean).join(' · ')
-  if (kind === 'egress') return entry.name
+  if (kind === 'egress')
+    return ['WireGuard', entry.ipv4 && 'IPv4', entry.ipv6 && 'IPv6'].filter(Boolean).join(' · ')
   return t(entry.built_in ? 'map.built_in_group' : 'map.group_members', {
     count: entry.client_ids?.length || 0,
   })
+}
+
+function useCamera() {
+  const [view, setView] = useState({ x: 0, y: 0, scale: 1 })
+  const current = useRef(view)
+  const frame = useRef(0)
+  const stop = useCallback(() => cancelAnimationFrame(frame.current), [])
+
+  useEffect(() => stop, [stop])
+
+  const move = useCallback(
+    (target, animate = false) => {
+      stop()
+      const start = current.current
+      const end = typeof target === 'function' ? target(start) : target
+      if (end === start) return
+
+      const show = (next) => {
+        current.current = next
+        setView(next)
+      }
+
+      if (!animate || window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        show(end)
+        return
+      }
+
+      const started = performance.now()
+      const step = (now) => {
+        const progress = Math.min(1, (now - started) / 240)
+        const eased = 1 - (1 - progress) ** 3
+        show({
+          x: start.x + (end.x - start.x) * eased,
+          y: start.y + (end.y - start.y) * eased,
+          scale: start.scale + (end.scale - start.scale) * eased,
+        })
+        if (progress < 1) frame.current = requestAnimationFrame(step)
+      }
+
+      frame.current = requestAnimationFrame(step)
+    },
+    [stop],
+  )
+
+  return { view, current, move, stop }
 }
 
 export function TopologyCanvas({
@@ -98,27 +145,78 @@ export function TopologyCanvas({
   centerRequest,
   onExpand,
   onCreate,
-  expandedDomain,
+  onConnect,
 }) {
   const viewport = useRef(null)
   const gesture = useRef(null)
   const skipClick = useRef(false)
   const initialFit = useRef(false)
   const handledCenter = useRef(null)
-  const [view, setView] = useState({ x: 0, y: 0, scale: 1 })
+  const { view, current: camera, move, stop } = useCamera()
   const [dragging, setDragging] = useState(false)
+  const [connection, setConnection] = useState(null)
+  const wireGesture = useRef(null)
+  const source = map.visible.get(connection?.from)
 
-  const fit = () => {
+  const canConnect = (from, to) => Boolean(changeConnection(from, to))
+  const finishConnection = (from, to) => {
+    setConnection(null)
+    if (canConnect(map.nodes.get(from), map.nodes.get(to))) onConnect(from, to)
+  }
+
+  const beginWire = (event, from) => {
+    if (event.button !== 0 || !event.isPrimary) return
+
+    event.stopPropagation()
+    stop()
+    wireGesture.current = {
+      from,
+      id: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      moved: false,
+      wasSelected: source?.key === from,
+    }
+    viewport.current.setPointerCapture(event.pointerId)
+    setConnection({ from })
+  }
+
+  const wireTarget = (event, from) => {
+    const key = document.elementFromPoint(event.clientX, event.clientY)?.closest('[data-node-key]')
+      ?.dataset.nodeKey
+    const target = map.visible.get(key)
+    return canConnect(map.nodes.get(from), target) ? target : null
+  }
+
+  const updateWire = (event) => {
+    const drag = wireGesture.current
+    if (!drag || drag.id !== event.pointerId) return false
+    if (!drag.moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 5) return true
+
+    drag.moved = true
+    const target = wireTarget(event, drag.from)
+    const rect = viewport.current.getBoundingClientRect()
+    const { x, y, scale } = camera.current
+    setConnection({
+      from: drag.from,
+      to: target?.key,
+      x: target ? target.x : (event.clientX - rect.left - x) / scale,
+      y: target ? target.y + target.height / 2 : (event.clientY - rect.top - y) / scale,
+    })
+    return true
+  }
+
+  const fit = (animate = true) => {
     if (map.bounds && viewport.current) {
       const { clientWidth, clientHeight } = viewport.current
-      setView(fitView(map.bounds, clientWidth, clientHeight))
+      move(fitView(map.bounds, clientWidth, clientHeight), animate)
     }
   }
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (ready && !initialFit.current && map.bounds) {
       initialFit.current = true
-      fit()
+      fit(false)
     }
   }, [ready, map.bounds])
 
@@ -129,26 +227,11 @@ export function TopologyCanvas({
 
     handledCenter.current = centerRequest
     const { clientWidth, clientHeight } = viewport.current
-    setView((current) => {
-      if (centerRequest.revealOnly) {
-        const left = current.x + node.x * current.scale
-        const top = current.y + node.y * current.scale
-        const right = left + node.width * current.scale
-        const bottom = top + node.height * current.scale
-        if (left >= 8 && top >= 8 && right <= clientWidth - 8 && bottom <= clientHeight - 8) {
-          return current
-        }
-      }
-
-      const desiredScale = centerRequest.revealOnly ? current.scale : Math.max(current.scale, 0.9)
-      const scale = Math.min(desiredScale, (clientWidth - 24) / node.width, 1.6)
-      return {
-        x: clientWidth / 2 - (node.x + node.width / 2) * scale,
-        y: clientHeight / 2 - (node.y + node.height / 2) * scale,
-        scale,
-      }
-    })
-  }, [centerRequest, map.visible])
+    move(
+      (current) => focusView(current, node, clientWidth, clientHeight, centerRequest.revealOnly),
+      true,
+    )
+  }, [centerRequest, map.visible, move])
 
   useEffect(() => {
     const element = viewport.current
@@ -158,29 +241,38 @@ export function TopologyCanvas({
       const delta =
         event.deltaY *
         (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? element.clientHeight : 1)
-      setView((current) =>
+      move((current) =>
         zoomAt(current, Math.exp(-delta * 0.002), event.clientX - left, event.clientY - top),
       )
     }
 
     element.addEventListener('wheel', wheel, { passive: false })
     return () => element.removeEventListener('wheel', wheel)
-  }, [])
+  }, [move])
 
   const zoom = (factor) => {
     const { clientWidth, clientHeight } = viewport.current
-    setView((current) => zoomAt(current, factor, clientWidth / 2, clientHeight / 2))
+    move((current) => zoomAt(current, factor, clientWidth / 2, clientHeight / 2), true)
   }
 
   const startPan = (event) => {
     if (event.button !== 0 || !event.isPrimary) return
     skipClick.current = false
     if (event.target.closest('button, [data-grant], .map-empty')) return
-    gesture.current = { id: event.pointerId, x: event.clientX, y: event.clientY, view }
+    setConnection(null)
+    stop()
+    gesture.current = {
+      id: event.pointerId,
+      x: event.clientX,
+      y: event.clientY,
+      view: camera.current,
+    }
     event.currentTarget.setPointerCapture(event.pointerId)
   }
 
   const pan = (event) => {
+    if (updateWire(event)) return
+
     const start = gesture.current
     if (!start || event.pointerId !== start.id) return
     const dx = event.clientX - start.x
@@ -188,7 +280,7 @@ export function TopologyCanvas({
     if (!skipClick.current && Math.hypot(dx, dy) < 4) return
     skipClick.current = true
     setDragging(true)
-    setView({ ...start.view, x: start.view.x + dx, y: start.view.y + dy })
+    move({ ...start.view, x: start.view.x + dx, y: start.view.y + dy })
   }
 
   const stopPan = () => {
@@ -196,7 +288,28 @@ export function TopologyCanvas({
     setDragging(false)
   }
 
+  const endPointer = (event) => {
+    stopPan()
+    const drag = wireGesture.current
+    if (!drag || drag.id !== event.pointerId) return
+
+    wireGesture.current = null
+    if (event.type !== 'pointerup') setConnection(null)
+    else if (drag.moved) finishConnection(drag.from, wireTarget(event, drag.from)?.key)
+    else if (drag.wasSelected) setConnection(null)
+  }
+
   const keyboard = (event) => {
+    if (event.key === 'Escape' && source) {
+      const pointer = wireGesture.current?.id
+      if (pointer != null && viewport.current.hasPointerCapture(pointer)) {
+        viewport.current.releasePointerCapture(pointer)
+      }
+      wireGesture.current = null
+      setConnection(null)
+      event.preventDefault()
+      return
+    }
     if (event.target !== event.currentTarget) return
     const offset = {
       ArrowLeft: [72, 0],
@@ -205,7 +318,7 @@ export function TopologyCanvas({
       ArrowDown: [0, -72],
     }[event.key]
     if (offset)
-      setView((current) => ({ ...current, x: current.x + offset[0], y: current.y + offset[1] }))
+      move((current) => ({ ...current, x: current.x + offset[0], y: current.y + offset[1] }))
     else if (event.key === '+' || event.key === '=') zoom(1.25)
     else if (event.key === '-') zoom(0.8)
     else if (event.key === '0') fit()
@@ -233,9 +346,9 @@ export function TopologyCanvas({
         onKeyDown={keyboard}
         onPointerDown={startPan}
         onPointerMove={pan}
-        onPointerUp={stopPan}
-        onPointerCancel={stopPan}
-        onLostPointerCapture={stopPan}
+        onPointerUp={endPointer}
+        onPointerCancel={endPointer}
+        onLostPointerCapture={endPointer}
         style={{
           backgroundPosition: `${view.x}px ${view.y}px`,
           backgroundSize: `${24 * view.scale}px ${24 * view.scale}px`,
@@ -286,6 +399,7 @@ export function TopologyCanvas({
                   <g
                     key={key}
                     className={`map-link ${appearance}${highlighted ? ' is-highlighted' : selected ? ' is-dimmed' : ''}`}
+                    style={{ '--map-link-path': `path('${d}')` }}
                   >
                     <path d={d} markerEnd={`url(#map-arrow-${appearance})`} />
                     <path data-grant="" className="map-link-hit" d={d} onClick={() => onEdge(edge)}>
@@ -294,9 +408,17 @@ export function TopologyCanvas({
                   </g>
                 )
               })}
+              {source && connection.x != null && (
+                <path
+                  className="map-wire-preview"
+                  d={`M ${source.x + source.width} ${source.y + source.height / 2} C ${source.x + source.width + 62} ${source.y + source.height / 2}, ${connection.x - 62} ${connection.y}, ${connection.x} ${connection.y}`}
+                />
+              )}
             </svg>
             {[...map.visible.values()].map((node) => {
               const { key, kind, entry, x, y, width, height } = node
+              const output = kind === 'domain' || kind === 'group' || kind === 'peer'
+              const validTarget = canConnect(source, node)
               const status =
                 kind === 'peer'
                   ? peerDisabled(entry)
@@ -309,7 +431,8 @@ export function TopologyCanvas({
               return (
                 <div
                   key={key}
-                  className={`map-node map-node-${kind}${key === selected ? ' is-selected' : ''}${selected && !related.has(key) ? ' is-muted' : ''}`}
+                  data-node-key={key}
+                  className={`map-node map-node-${kind}${key === selected ? ' is-selected' : ''}${selected && !related.has(key) ? ' is-muted' : ''}${validTarget ? ' is-connectable' : ''}${connection?.to === key ? ' is-wire-target' : ''}`}
                   style={{ left: x, top: y, width, height }}
                 >
                   <button
@@ -318,7 +441,13 @@ export function TopologyCanvas({
                     aria-pressed={key === selected}
                     aria-label={`${t(`map.kind_${kind}`)}: ${nodeTitle(node)}${status ? ` (${t(`ui.${status}`)})` : ''}`}
                     title={nodeTitle(node)}
-                    onClick={() => onSelect(key)}
+                    onClick={() => {
+                      if (source && validTarget) finishConnection(source.key, key)
+                      else {
+                        setConnection(null)
+                        onSelect(key)
+                      }
+                    }}
                   >
                     <span className="map-node-icon">
                       <MapIcon name={kind} />
@@ -334,19 +463,32 @@ export function TopologyCanvas({
                       <span className="map-status disabled" title={t('ui.disabled')} />
                     )}
                   </button>
+                  {output && (
+                    <button
+                      type="button"
+                      className="map-port map-port-out"
+                      aria-label={t('map.connect_from', { name: nodeTitle(node) })}
+                      aria-pressed={source?.key === key}
+                      title={t('map.connect_from', { name: nodeTitle(node) })}
+                      onPointerDown={(event) => beginWire(event, key)}
+                      onClick={(event) => {
+                        if (event.detail === 0)
+                          setConnection(source?.key === key ? null : { from: key })
+                      }}
+                    />
+                  )}
+                  {validTarget && <span className="map-port map-port-in" aria-hidden="true" />}
                   {kind === 'domain' && node.extraCount > 0 && (
                     <button
                       type="button"
                       className="map-node-footer"
-                      aria-expanded={expandedDomain === entry.id}
-                      onClick={() => onExpand(node)}
+                      aria-expanded={node.expanded}
+                      onClick={() => onExpand(entry.id)}
                     >
                       <span>{t('map.devices_count', { count: node.members.length })}</span>
                       <span>
-                        {t(
-                          expandedDomain === entry.id ? 'map.collapse_devices' : 'map.show_devices',
-                        )}{' '}
-                        {expandedDomain === entry.id ? '▴' : '▾'}
+                        {t(node.expanded ? 'map.collapse_devices' : 'map.show_devices')}{' '}
+                        {node.expanded ? '▴' : '▾'}
                       </span>
                     </button>
                   )}
@@ -377,6 +519,11 @@ export function TopologyCanvas({
         )}
       </div>
       <div className="map-bottom">
+        {source && (
+          <div className="map-wire-hint" role="status">
+            {t('map.connect_hint', { name: nodeTitle(source) })}
+          </div>
+        )}
         <div className="map-legend" id="map-controls-help">
           <span>
             <i className="grant" />
@@ -390,7 +537,9 @@ export function TopologyCanvas({
             <i className="egress" />
             {t('ui.outbound_vpn')}
           </span>
-          <span className="sr-only">{t('map.keyboard_help')}</span>
+          <span className="sr-only">
+            {t('map.keyboard_help')} {t('map.connect_help')}
+          </span>
         </div>
         <div className="map-zoom" aria-label={t('map.view_controls')}>
           <button
@@ -410,7 +559,12 @@ export function TopologyCanvas({
           >
             <MapIcon name="plus" />
           </button>
-          <button type="button" aria-label={t('map.fit')} title={t('map.fit')} onClick={fit}>
+          <button
+            type="button"
+            aria-label={t('map.fit')}
+            title={t('map.fit')}
+            onClick={() => fit()}
+          >
             <MapIcon name="fit" />
           </button>
         </div>

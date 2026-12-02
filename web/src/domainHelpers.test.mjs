@@ -77,9 +77,6 @@ test('editing a domain never prepopulates or replaces its existing CA certificat
     search_domain: 'corp.example',
     pem: '',
     local_search_domains: 'legacy.example, apps.example',
-    outbound_vpn_config: '',
-    outbound_vpn_enabled: true,
-    remove_outbound_vpn: false,
     auto_enroll_enabled: false,
     local_networks: [],
   })

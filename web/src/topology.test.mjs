@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { changeConnection } from './features/topology/connections.js'
 import {
   buildTopology,
   connectionPath,
@@ -11,7 +12,7 @@ import {
 
 const fixture = {
   domains: [
-    { id: 'home', name: 'Home', wg_cidr: '10.44.8.0/24', outbound_vpn_enabled: true },
+    { id: 'home', name: 'Home', wg_cidr: '10.44.8.0/24', outbound_vpn_id: 'swiss' },
     {
       id: 'office',
       name: 'Office',
@@ -30,6 +31,7 @@ const fixture = {
       ipv6: 'fd00::2',
     },
     { id: 'laptop', hostname: 'Laptop', domain_id: 'home' },
+    { id: 'tablet', hostname: 'Tablet', domain_id: 'office' },
   ],
   groups: [
     { id: 'all', name: 'All', built_in: true },
@@ -46,15 +48,20 @@ const fixture = {
       group_ids: ['domain:home', 'ops'],
     },
   ],
+  outboundVPNs: [
+    { id: 'swiss', name: 'Swiss exit', ipv4: true },
+    { id: 'unused', name: 'Spare exit', ipv4: true, ipv6: true },
+  ],
 }
 
 test('models directional grants and VPN exits, not implicit cross-domain routes', () => {
-  const { edges } = buildTopology(fixture)
+  const { edges, visible } = buildTopology(fixture)
+  assert.ok(visible.has('egress:unused'))
 
   assert.deepEqual(
     edges.map(({ from, to, kind, inactive }) => [from, to, kind, inactive]),
     [
-      ['domain:home', 'egress:home', 'egress', false],
+      ['domain:home', 'egress:swiss', 'egress', false],
       ['domain:home', 'domain:office', 'grant', false],
       ['peer:workstation', 'domain:office', 'grant', true],
       ['domain:home', 'remote:lan', 'grant', true],
@@ -64,11 +71,48 @@ test('models directional grants and VPN exits, not implicit cross-domain routes'
   )
 })
 
+test('creates and removes directed connections without rewriting unrelated grants', () => {
+  const { nodes } = buildTopology(fixture)
+  const home = nodes.get('domain:home')
+  const office = nodes.get('domain:office')
+  const laptop = nodes.get('peer:laptop')
+  const lan = nodes.get('remote:lan')
+  const exit = nodes.get('egress:swiss')
+  const spare = nodes.get('egress:unused')
+
+  assert.equal(changeConnection(home, office), null)
+  assert.deepEqual(changeConnection(home, office, true), {
+    path: '/api/admin/domains/office',
+    body: { grant: { kind: 'domain', id: 'home', remove: true } },
+  })
+  assert.deepEqual(changeConnection(office, lan), {
+    path: '/api/admin/remote-subnets/lan',
+    body: { grant: { kind: 'group', id: 'domain:office', remove: false } },
+  })
+  assert.deepEqual(changeConnection(laptop, office), {
+    path: '/api/admin/domains/office',
+    body: { grant: { kind: 'peer', id: 'laptop', remove: false } },
+  })
+  assert.equal(changeConnection(laptop, home), null)
+  assert.equal(changeConnection(laptop, spare), null)
+  assert.equal(changeConnection(exit, home), null)
+
+  assert.deepEqual(changeConnection(home, spare), {
+    path: '/api/admin/domains/home',
+    body: { outbound_vpn_id: 'unused', previous_outbound_vpn_id: 'swiss' },
+  })
+  assert.deepEqual(changeConnection(home, exit, true), {
+    path: '/api/admin/domains/home',
+    body: { outbound_vpn_id: '', previous_outbound_vpn_id: 'swiss' },
+  })
+})
+
 test('keeps linked devices visible and expands other devices within their domain', () => {
   const home = nodeKey('domain', 'home')
   const laptop = nodeKey('peer', 'laptop')
   const collapsed = buildTopology(fixture)
-  const expanded = buildTopology(fixture, 'home')
+  const expanded = buildTopology(fixture, new Set(['home', 'office']))
+  const officeOnly = buildTopology(fixture, new Set(['office']))
 
   assert.equal(collapsed.visible.get(home).members.length, 3)
   assert.equal(collapsed.visible.get(home).extraCount, 1)
@@ -80,6 +124,11 @@ test('keeps linked devices visible and expands other devices within their domain
   const cluster = expanded.clusters.find(({ key }) => key === home)
   assert.ok(expanded.visible.get(laptop).y < cluster.y + cluster.height)
   assert.ok(expanded.visible.get('domain:office').y > cluster.y + cluster.height)
+  assert.ok(expanded.visible.has('peer:tablet'))
+  assert.ok(officeOnly.visible.has('peer:tablet'))
+  assert.ok(!officeOnly.visible.has(laptop))
+  assert.equal(expanded.visible.get('peer:router').y, collapsed.visible.get('peer:router').y)
+  assert.equal(expanded.visible.get('domain:home').y, collapsed.visible.get('domain:home').y)
 })
 
 test('finds hidden devices, network prefixes and DNS suffixes', () => {
@@ -90,6 +139,7 @@ test('finds hidden devices, network prefixes and DNS suffixes', () => {
     ['FD00::2', 'peer:router'],
     ['192.168.10.0/24', 'remote:lan'],
     ['web.internal', 'domain:office'],
+    ['spare exit', 'egress:unused'],
   ]) {
     assert.deepEqual(
       searchTopology(nodes, query).map(({ key }) => key),

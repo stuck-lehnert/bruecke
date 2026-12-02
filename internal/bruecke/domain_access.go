@@ -15,6 +15,36 @@ type DomainAccess struct {
 	DomainIDs []string `json:"domain_ids,omitempty"`
 }
 
+type grantChange struct {
+	Kind   string `json:"kind"`
+	ID     string `json:"id"`
+	Remove bool   `json:"remove"`
+}
+
+func (g grantChange) apply(ids []string) []string {
+	if g.Remove {
+		return removeID(ids, g.ID)
+	}
+	return normalizeIDs(append(slices.Clone(ids), g.ID))
+}
+
+func (g grantChange) updateDomain(access DomainAccess) (DomainAccess, error) {
+	if strings.TrimSpace(g.ID) == "" {
+		return DomainAccess{}, fmt.Errorf("grant source is required")
+	}
+	switch g.Kind {
+	case "peer":
+		access.ClientIDs = g.apply(access.ClientIDs)
+	case "group":
+		access.GroupIDs = g.apply(access.GroupIDs)
+	case "domain":
+		access.DomainIDs = g.apply(access.DomainIDs)
+	default:
+		return DomainAccess{}, fmt.Errorf("invalid domain grant source")
+	}
+	return access, nil
+}
+
 func (a DomainAccess) normalized() DomainAccess {
 	return DomainAccess{
 		ClientIDs: normalizeIDs(a.ClientIDs),

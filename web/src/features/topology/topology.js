@@ -1,14 +1,18 @@
 export const nodeKey = (kind, id) => `${kind}:${id}`
 
-const width = { group: 228, domain: 324, peer: 284, remote: 256, egress: 256 }
-const height = { group: 74, domain: 108, peer: 64, remote: 76, egress: 76 }
+const width = { group: 220, domain: 344, peer: 320, remote: 260, egress: 260 }
+const height = { group: 68, domain: 94, peer: 64, remote: 68, egress: 68 }
 const bridgeLaneCount = 5
 const bridgeLaneY = (index) => 4 - (index % bridgeLaneCount) * 9
-const crossesDomainColumn = (from, to) => from?.kind === 'group' && to?.kind === 'remote'
+const crossesDomainColumn = (from, to) =>
+  from?.kind === 'group' && to?.kind === 'remote' && to.x > 0
 const sorted = (items) =>
   [...items].sort((a, b) => a.label.localeCompare(b.label) || a.key.localeCompare(b.key))
 
-export function buildTopology({ domains, clients, groups, remoteSubnets }, expandedDomain) {
+export function buildTopology(
+  { domains, clients, groups, remoteSubnets, outboundVPNs = [] },
+  expandedDomains = new Set(),
+) {
   const nodes = new Map()
   const edges = []
   const edgeKeys = new Set()
@@ -26,6 +30,7 @@ export function buildTopology({ domains, clients, groups, remoteSubnets }, expan
     .filter((group) => group.type !== 'domain')
     .forEach((group) => add('group', group, group.name))
   remoteSubnets.forEach((subnet) => add('remote', subnet, subnet.name))
+  outboundVPNs.forEach((vpn) => add('egress', vpn, vpn.name))
 
   const connect = (from, to, kind, inactive = false) => {
     if (from === to || !nodes.has(from) || !nodes.has(to)) return
@@ -49,10 +54,7 @@ export function buildTopology({ domains, clients, groups, remoteSubnets }, expan
       connect(source, target, 'grant', peerDisabled(nodes.get(source)?.entry))
     }
 
-    if (domain.outbound_vpn_enabled) {
-      const exit = add('egress', domain, domain.name)
-      connect(target, exit.key, 'egress')
-    }
+    if (domain.outbound_vpn_id) connect(target, nodeKey('egress', domain.outbound_vpn_id), 'egress')
   }
 
   for (const subnet of remoteSubnets) {
@@ -99,19 +101,10 @@ export function buildTopology({ domains, clients, groups, remoteSubnets }, expan
   const columns = []
   const clusters = []
 
-  const placeColumn = (kind, entries, x) => {
-    if (!entries.length) return
-    columns.push({ kind, x })
-    entries.forEach((node, i) => place(node, x, 64 + i * (node.height + 28)))
-  }
-
-  placeColumn(
-    'group',
-    byKind('group').filter(({ entry, key }) => !entry.built_in || linked.has(key)),
-    -352,
-  )
-  const targets = [...byKind('remote'), ...byKind('egress')]
-  placeColumn('remote', targets, 462)
+  const groupNodes = byKind('group').filter(({ entry, key }) => !entry.built_in || linked.has(key))
+  const groupX = -336
+  if (groupNodes.length) columns.push({ kind: 'group', x: groupX })
+  groupNodes.forEach((node, i) => place(node, groupX, 64 + i * (node.height + 20)))
 
   const domainX = 0
   const domainNodes = byKind('domain')
@@ -128,27 +121,56 @@ export function buildTopology({ domains, clients, groups, remoteSubnets }, expan
   for (const node of domainNodes) {
     const members = peersByDomain.get(node.entry.id) || []
     const linkedMembers = members.filter((peer) => linked.has(peer.key))
-    const shown = expandedDomain === node.entry.id ? members : linkedMembers
-    place({ ...node, members, extraCount: members.length - linkedMembers.length }, domainX, y)
+    const expanded = expandedDomains.has(node.entry.id)
+    const shown = expanded
+      ? [...linkedMembers, ...members.filter((peer) => !linked.has(peer.key))]
+      : linkedMembers
+    place(
+      { ...node, members, expanded, extraCount: members.length - linkedMembers.length },
+      domainX,
+      y,
+    )
 
-    if (shown.length) {
-      shown.forEach((peer, i) =>
-        place(peer, domainX + 20, y + node.height + 16 + i * (peer.height + 12)),
-      )
-      clusters.push({
-        key: node.key,
-        x: domainX,
-        y,
-        width: node.width,
-        height: node.height + 16 + shown.length * (height.peer + 12),
-      })
+    for (const [i, peer] of shown.entries()) {
+      place(peer, domainX + 12, y + node.height + 12 + i * (peer.height + 8))
     }
-    y += node.height + (shown.length ? 16 + shown.length * (height.peer + 12) : 0) + 32
+
+    const clusterHeight = node.height + (shown.length ? 16 + shown.length * (height.peer + 8) : 0)
+    clusters.push({ key: node.key, x: domainX, y, width: node.width, height: clusterHeight })
+    y += clusterHeight + 24
   }
 
   for (const peer of peersByDomain.get('') || []) {
-    place(peer, domainX + 20, y)
-    y += peer.height + 12
+    place(peer, domainX + 12, y)
+    y += peer.height + 8
+  }
+
+  // Align destinations to their sources. An exit follows its domain; a shared network
+  // sits near the middle of its granting sources rather than at the top of the canvas.
+  const targetAnchors = new Map()
+  for (const { from, to } of edges) {
+    const target = nodes.get(to)
+    const source = visible.get(from)
+    if (!source || (target.kind !== 'remote' && target.kind !== 'egress')) continue
+    if (!targetAnchors.has(to)) targetAnchors.set(to, [])
+    targetAnchors.get(to).push(source.y + source.height / 2 - target.height / 2)
+  }
+
+  const targets = sorted([...byKind('remote'), ...byKind('egress')]).map((node) => {
+    const anchors = targetAnchors.get(node.key)?.sort((a, b) => a - b)
+    const middle = Math.floor((anchors?.length || 0) / 2)
+    const anchor = anchors
+      ? (anchors[middle] + anchors[Math.floor((anchors.length - 1) / 2)]) / 2
+      : 64
+    return { node, anchor }
+  })
+  const targetX = domainNodes.length || peersByDomain.has('') ? 460 : 0
+  if (targets.length) columns.push({ kind: 'remote', x: targetX })
+  y = 64
+  for (const { node, anchor } of targets.sort((a, b) => a.anchor - b.anchor)) {
+    y = Math.max(y, anchor)
+    place(node, targetX, y)
+    y += node.height + 20
   }
 
   const top = edges.reduce(
@@ -212,7 +234,7 @@ export function searchTopology(nodes, query) {
 
   return [...nodes.values()]
     .filter(({ kind, label, entry }) => {
-      if (kind === 'egress' || (kind === 'group' && entry.id === 'all')) return false
+      if (kind === 'group' && entry.id === 'all') return false
       return [
         label,
         entry.domain_name,
@@ -223,7 +245,7 @@ export function searchTopology(nodes, query) {
         entry.ipv6,
         ...(entry.subnets || []),
         ...(entry.local_search_domains || []),
-      ].some((value) => value?.toLocaleLowerCase().includes(term))
+      ].some((value) => typeof value === 'string' && value.toLocaleLowerCase().includes(term))
     })
     .sort(
       (a, b) =>
@@ -240,6 +262,31 @@ export function zoomAt(view, factor, x, y) {
   const scale = clampZoom(view.scale * factor)
   const ratio = scale / view.scale
   return { x: x - (x - view.x) * ratio, y: y - (y - view.y) * ratio, scale }
+}
+
+export function focusView(view, node, width, height, revealOnly) {
+  if (width <= 0 || height <= 0) return view
+
+  const margin = 12
+  const scale = Math.min(
+    revealOnly ? view.scale : Math.max(view.scale, 0.9),
+    Math.max(1, width - 2 * margin) / node.width,
+    Math.max(1, height - 2 * margin) / node.height,
+  )
+
+  if (!revealOnly || scale !== view.scale) {
+    return {
+      x: width / 2 - (node.x + node.width / 2) * scale,
+      y: height / 2 - (node.y + node.height / 2) * scale,
+      scale,
+    }
+  }
+
+  const left = view.x + node.x * scale
+  const top = view.y + node.y * scale
+  const dx = Math.min(0, width - margin - left - node.width * scale) + Math.max(0, margin - left)
+  const dy = Math.min(0, height - margin - top - node.height * scale) + Math.max(0, margin - top)
+  return dx || dy ? { x: view.x + dx, y: view.y + dy, scale } : view
 }
 
 export function fitView(bounds, width, height) {

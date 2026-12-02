@@ -31,7 +31,12 @@ export function t(key, parameters = {}) {
 }
 
 export function formatDate(value) {
-  return new Date(value).toLocaleString(activeLocale === 'de' ? 'de-DE' : 'en-GB')
+  if (value == null || value === '') return '—'
+
+  const date = new Date(value)
+  return Number.isNaN(date.getTime())
+    ? '—'
+    : date.toLocaleString(activeLocale === 'de' ? 'de-DE' : 'en-GB')
 }
 
 const statusKeys = {

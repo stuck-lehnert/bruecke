@@ -1,6 +1,7 @@
 import React, { useId, useState } from 'react'
 import { t } from '../../i18n.jsx'
 import { MapIcon, nodeTitle } from './TopologyCanvas.jsx'
+import { changeConnection } from './connections.js'
 import { searchTopology } from './topology.js'
 
 export function MapSearch({ nodes, onSelect }) {
@@ -100,7 +101,16 @@ function MembershipList({ label, keys, nodes, onSelect }) {
   )
 }
 
-export function MapInspector({ title, node, map, focusedEdge, onClose, onSelect, children }) {
+export function MapInspector({
+  title,
+  node,
+  map,
+  focusedEdge,
+  onClose,
+  onSelect,
+  onDisconnect,
+  children,
+}) {
   const id = useId()
   const connections = node
     ? map.edges.filter(({ from, to }) => from === node.key || to === node.key)
@@ -143,7 +153,7 @@ export function MapInspector({ title, node, map, focusedEdge, onClose, onSelect,
                       : 'map.access_to'
 
                 return (
-                  <li key={edge.key}>
+                  <li key={edge.key} className="map-connection-row">
                     <button
                       type="button"
                       className={edge.key === focusedEdge?.key ? 'is-highlighted' : ''}
@@ -159,6 +169,17 @@ export function MapInspector({ title, node, map, focusedEdge, onClose, onSelect,
                       </span>
                       <MapIcon name="arrow" />
                     </button>
+                    {changeConnection(map.nodes.get(edge.from), map.nodes.get(edge.to), true) && (
+                      <button
+                        type="button"
+                        className="map-disconnect"
+                        title={t('map.connection_remove')}
+                        aria-label={t('map.connection_remove_named', { name: nodeTitle(other) })}
+                        onClick={() => onDisconnect(edge)}
+                      >
+                        <MapIcon name="close" />
+                      </button>
+                    )}
                   </li>
                 )
               })}

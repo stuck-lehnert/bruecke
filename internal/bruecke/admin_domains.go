@@ -21,11 +21,6 @@ func (s *Server) handleAdminDomains(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		req.OutboundVPN = strings.TrimSpace(req.OutboundVPN)
-		if err := validateOutboundVPN(req.OutboundVPN); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
 		s.domainPolicyMu.Lock()
 		defer s.domainPolicyMu.Unlock()
 
@@ -35,7 +30,7 @@ func (s *Server) handleAdminDomains(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		domain, err := s.roots.AddDomain(req.Name, req.PEM, req.DNSServers, req.SearchDomain,
-			req.LocalSearchDomains, req.domainLocalNetworks(), req.AutoEnrollEnabled, s.now(), req.OutboundVPN)
+			req.LocalSearchDomains, req.domainLocalNetworks(), req.AutoEnrollEnabled, s.now(), req.OutboundVPNID)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
@@ -71,16 +66,32 @@ func (s *Server) handleAdminDomain(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		if req.OutboundVPN != nil {
-			config := strings.TrimSpace(*req.OutboundVPN)
-			if err := validateOutboundVPN(config); err != nil {
-				http.Error(w, err.Error(), http.StatusBadRequest)
-				return
-			}
-			req.OutboundVPN = &config
-		}
 		s.domainPolicyMu.Lock()
 		defer s.domainPolicyMu.Unlock()
+
+		if req.Grant != nil || req.PreviousOutboundVPNID != nil {
+			current, err := s.roots.Domain(id)
+			if err != nil {
+				http.NotFound(w, r)
+				return
+			}
+			if req.PreviousOutboundVPNID != nil && *req.PreviousOutboundVPNID != current.OutboundVPNID {
+				http.Error(w, "outbound VPN assignment changed; refresh the network map", http.StatusConflict)
+				return
+			}
+			if req.Grant != nil {
+				if req.Access != nil {
+					http.Error(w, "grant cannot be combined with an access list", http.StatusBadRequest)
+					return
+				}
+				access, err := req.Grant.updateDomain(current.Access)
+				if err != nil {
+					http.Error(w, err.Error(), http.StatusBadRequest)
+					return
+				}
+				req.Access = &access
+			}
+		}
 
 		previous, err := s.currentInterfaceSettings()
 		if err != nil {
@@ -101,7 +112,7 @@ func (s *Server) handleAdminDomain(w http.ResponseWriter, r *http.Request) {
 			DNSServers:         req.DNSServers,
 			SearchDomain:       req.SearchDomain,
 			LocalSearchDomains: req.LocalSearchDomains,
-			OutboundVPN:        req.OutboundVPN,
+			OutboundVPNID:      req.OutboundVPNID,
 			LocalNetworks:      req.domainLocalNetworks(),
 			AutoEnrollEnabled:  req.AutoEnrollEnabled,
 			Access:             req.Access,

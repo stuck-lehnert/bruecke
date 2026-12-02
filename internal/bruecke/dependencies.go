@@ -55,8 +55,12 @@ type ClientRepository interface {
 type RootRepository interface {
 	Domains() []Domain
 	Domain(id string) (Domain, error)
-	AddDomain(name, pem string, dns []string, searchDomain string, localSearchDomains []string, localNetworks []DomainLocalNetwork, autoEnroll bool, now time.Time, outboundVPN ...string) (Domain, error)
+	AddDomain(name, pem string, dns []string, searchDomain string, localSearchDomains []string, localNetworks []DomainLocalNetwork, autoEnroll bool, now time.Time, outboundVPNID ...string) (Domain, error)
 	UpdateDomain(id string, patch DomainPatch) (Domain, error)
+	OutboundVPNs() []outboundVPNInfo
+	AddOutboundVPN(name, config string) (outboundVPNInfo, error)
+	UpdateOutboundVPN(id string, name, config *string) (outboundVPNInfo, bool, error)
+	DeleteOutboundVPN(id string) error
 	RemoveDomainAccessReferences(clientID, groupID string) error
 	Delete(id string) error
 	VerifyClientCertificate(cert *x509.Certificate, chain []*x509.Certificate, now time.Time) (Domain, error)

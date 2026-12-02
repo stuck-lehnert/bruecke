@@ -87,6 +87,8 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/admin/groups/", s.requireAdmin(s.handleAdminGroup))
 	mux.HandleFunc("/api/admin/domains", s.requireAdmin(s.handleAdminDomains))
 	mux.HandleFunc("/api/admin/domains/", s.requireAdmin(s.handleAdminDomain))
+	mux.HandleFunc("/api/admin/outbound-vpns", s.requireAdmin(s.handleAdminOutboundVPNs))
+	mux.HandleFunc("/api/admin/outbound-vpns/{id}", s.requireAdmin(s.handleAdminOutboundVPN))
 	mux.HandleFunc("/", s.handleSPA)
 	return mux
 }

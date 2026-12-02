@@ -78,7 +78,6 @@ export function DomainsPanel({
           dns_servers: dnsList(draft.dns_servers),
           search_domain: draft.search_domain,
           local_search_domains: dnsList(draft.local_search_domains),
-          outbound_vpn_config: draft.outbound_vpn_config.trim() || undefined,
           pem: draft.pem,
           auto_enroll_enabled: draft.auto_enroll_enabled,
           local_networks: draft.local_networks,
@@ -107,9 +106,6 @@ export function DomainsPanel({
           dns_servers: dnsList(nextDraft.dns_servers),
           search_domain: nextDraft.search_domain,
           local_search_domains: dnsList(nextDraft.local_search_domains),
-          outbound_vpn_config: nextDraft.remove_outbound_vpn
-            ? ''
-            : nextDraft.outbound_vpn_config.trim() || undefined,
           pem: nextDraft.pem,
           auto_enroll_enabled: nextDraft.auto_enroll_enabled,
           local_networks: nextDraft.local_networks,

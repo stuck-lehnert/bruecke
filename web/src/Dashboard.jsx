@@ -20,6 +20,8 @@ import { DomainsPanel } from './features/domains/DomainsPanel.jsx'
 import { MapIcon, nodeTitle, TopologyCanvas } from './features/topology/TopologyCanvas.jsx'
 import { MapInspector, MapSearch } from './features/topology/MapControls.jsx'
 import { buildTopology, nodeKey } from './features/topology/topology.js'
+import { changeConnection } from './features/topology/connections.js'
+import { OutboundVPNPanel } from './features/topology/OutboundVPNPanel.jsx'
 import './features/topology/topology.css'
 
 const operationTitles = {
@@ -31,6 +33,7 @@ const operationTitles = {
   'create-domain': 'ui.create_domain',
   'create-group': 'ui.create_group',
   'create-remote': 'ui.add_remote_subnet',
+  'create-egress': 'map.vpn_create',
 }
 
 export function Dashboard({ onLogout }) {
@@ -43,6 +46,8 @@ export function Dashboard({ onLogout }) {
     setGroups,
     domains,
     setDomains,
+    outboundVPNs,
+    setOutboundVPNs,
     statusError,
     configReady,
     error,
@@ -54,21 +59,32 @@ export function Dashboard({ onLogout }) {
   const [busyHost, setBusyHost] = useState('')
   const [busyDomain, setBusyDomain] = useState('')
   const [panel, setPanel] = useState(null)
-  const [expandedDomain, setExpandedDomain] = useState('')
+  const [expandedDomains, setExpandedDomains] = useState(() => new Set())
   const [centerRequest, setCenterRequest] = useState(null)
   const [clientToRemove, setClientToRemove] = useState(null)
+  const [connection, setConnection] = useState(null)
+  const [connectionBusy, setConnectionBusy] = useState(false)
 
   const map = useMemo(
-    () => buildTopology({ clients, domains, groups, remoteSubnets }, expandedDomain),
-    [clients, domains, groups, remoteSubnets, expandedDomain],
+    () => buildTopology({ clients, domains, groups, remoteSubnets, outboundVPNs }, expandedDomains),
+    [clients, domains, groups, remoteSubnets, outboundVPNs, expandedDomains],
   )
   const selected = map.nodes.get(panel?.key)
   const focusedEdge = panel?.edge && map.edges.find((edge) => edge.key === panel.edge)
   const mode = panel?.mode
 
+  const expandDomain = (id) => setExpandedDomains((current) => new Set(current).add(id))
+  const toggleDomain = (id) => {
+    setExpandedDomains((current) => {
+      const next = new Set(current)
+      if (!next.delete(id)) next.add(id)
+      return next
+    })
+  }
+
   const select = (key, center = false, action, edge) => {
     const node = map.nodes.get(key)
-    if (node?.kind === 'peer' && !map.visible.has(key)) setExpandedDomain(node.entry.domain_id)
+    if (node?.kind === 'peer' && !map.visible.has(key)) expandDomain(node.entry.domain_id)
     setPanel({ key, action, edge })
     setCenterRequest({ key, revealOnly: !center })
   }
@@ -76,9 +92,47 @@ export function Dashboard({ onLogout }) {
   const open = (nextMode, context = '') => setPanel({ mode: nextMode, context })
   const chooseCreated = (kind) => (entry) => select(nodeKey(kind, entry.id), true)
 
+  const saveVPN = (vpn) => {
+    setOutboundVPNs((current) => [...current.filter((item) => item.id !== vpn.id), vpn])
+    if (mode === 'create-egress') chooseCreated('egress')(vpn)
+  }
+
+  const connectionSource = map.nodes.get(connection?.from)
+  const connectionTarget = map.nodes.get(connection?.to)
+  const connectionAction = connection?.remove
+    ? 'remove'
+    : connectionTarget?.kind === 'egress' && connectionSource?.entry.outbound_vpn_id
+      ? 'replace'
+      : 'create'
+
+  const saveConnection = async () => {
+    if (!connection || connectionBusy) return
+
+    const change = changeConnection(connectionSource, connectionTarget, connection.remove)
+    if (!change) {
+      setConnection(null)
+      return
+    }
+
+    setConnectionBusy(true)
+    setError('')
+    try {
+      const updated = await api(change.path, { method: 'PATCH', body: JSON.stringify(change.body) })
+      const update = (current) => current.map((item) => (item.id === updated.id ? updated : item))
+      if (connectionTarget.kind === 'remote') setRemoteSubnets(update)
+      else setDomains(update)
+    } catch (err) {
+      setError(err.message)
+      await loadAdminConfig().catch(() => {})
+    } finally {
+      setConnection(null)
+      setConnectionBusy(false)
+    }
+  }
+
   const enroll = (client) => {
     setClients((current) => upsertClient(current, client))
-    setExpandedDomain(client.domain_id)
+    expandDomain(client.domain_id)
     setCenterRequest({ key: nodeKey('peer', client.id) })
   }
 
@@ -162,6 +216,7 @@ export function Dashboard({ onLogout }) {
   const createItems = [
     { label: t('ui.create_domain'), onAction: () => open('create-domain') },
     { label: t('ui.add_remote_subnet'), onAction: () => open('create-remote') },
+    { label: t('map.vpn_create'), onAction: () => open('create-egress') },
     { label: t('ui.create_group'), onAction: () => open('create-group') },
     { label: t('ui.issue_config'), disabled: !domains.length, onAction: () => open('manual') },
     { label: t('ssh.add_client'), disabled: !domains.length, onAction: () => open('ssh') },
@@ -211,15 +266,12 @@ export function Dashboard({ onLogout }) {
             ready={configReady}
             selected={selected?.key}
             focusedEdge={focusedEdge?.key}
-            expandedDomain={expandedDomain}
             centerRequest={centerRequest}
             onSelect={(key) => select(key)}
             onEdge={(edge) => select(edge.to, false, undefined, edge.key)}
-            onExpand={(node) => {
-              setExpandedDomain((current) => (current === node.entry.id ? '' : node.entry.id))
-              setCenterRequest({ key: node.key })
-            }}
+            onExpand={toggleDomain}
             onCreate={() => open('create-domain')}
+            onConnect={(from, to) => setConnection({ from, to })}
           />
           {(selected || mode) && (
             <MapInspector
@@ -230,6 +282,7 @@ export function Dashboard({ onLogout }) {
               focusedEdge={focusedEdge}
               onClose={() => setPanel(null)}
               onSelect={select}
+              onDisconnect={(edge) => setConnection({ ...edge, remove: true })}
             >
               {selected?.kind === 'domain' && (
                 <>
@@ -253,10 +306,17 @@ export function Dashboard({ onLogout }) {
                 </>
               )}
               {selected?.kind === 'egress' && (
-                <Button onClick={() => select(nodeKey('domain', selected.entry.id), true, 'edit')}>
-                  {t('ui.edit_domain')}
-                </Button>
+                <OutboundVPNPanel
+                  vpn={selected.entry}
+                  inUse={domains.some((domain) => domain.outbound_vpn_id === selected.entry.id)}
+                  onSave={saveVPN}
+                  onDelete={(id) => {
+                    setOutboundVPNs((current) => current.filter((vpn) => vpn.id !== id))
+                    setPanel(null)
+                  }}
+                />
               )}
+              {mode === 'create-egress' && <OutboundVPNPanel onSave={saveVPN} />}
               {selected?.kind === 'peer' && (
                 <PeersPanel
                   selection={selected.entry}
@@ -324,6 +384,18 @@ export function Dashboard({ onLogout }) {
           )}
         </div>
       </div>
+      <ConfirmModal
+        open={Boolean(connectionSource && connectionTarget)}
+        title={t(`map.connection_${connectionAction}`)}
+        message={t(`map.connection_${connectionAction}_confirm`, {
+          source: connectionSource?.label,
+          target: connectionTarget?.label,
+        })}
+        confirmLabel={t(`map.connection_${connectionAction}`)}
+        busy={connectionBusy}
+        onClose={() => !connectionBusy && setConnection(null)}
+        onConfirm={saveConnection}
+      />
       <ConfirmModal
         open={Boolean(clientToRemove)}
         title={t('ui.remove_peer')}

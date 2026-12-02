@@ -70,12 +70,13 @@ type adminRemoteSubnetCreateRequest struct {
 }
 
 type adminRemoteSubnetUpdateRequest struct {
-	Name       *string   `json:"name,omitempty"`
-	Subnets    *[]string `json:"subnets,omitempty"`
-	ClientIDs  *[]string `json:"client_ids,omitempty"`
-	GroupIDs   *[]string `json:"group_ids,omitempty"`
-	FreeForAll *bool     `json:"free_for_all,omitempty"`
-	Enabled    *bool     `json:"enabled,omitempty"`
+	Name       *string      `json:"name,omitempty"`
+	Subnets    *[]string    `json:"subnets,omitempty"`
+	ClientIDs  *[]string    `json:"client_ids,omitempty"`
+	GroupIDs   *[]string    `json:"group_ids,omitempty"`
+	FreeForAll *bool        `json:"free_for_all,omitempty"`
+	Enabled    *bool        `json:"enabled,omitempty"`
+	Grant      *grantChange `json:"grant,omitempty"`
 }
 
 type adminCreateGroupRequest struct {
@@ -94,23 +95,25 @@ type adminCreateDomainRequest struct {
 	DNSServers         []string                 `json:"dns_servers,omitempty"`
 	SearchDomain       string                   `json:"search_domain,omitempty"`
 	LocalSearchDomains []string                 `json:"local_search_domains,omitempty"`
-	OutboundVPN        string                   `json:"outbound_vpn_config,omitempty"`
+	OutboundVPNID      string                   `json:"outbound_vpn_id,omitempty"`
 	LocalNetworks      []DomainLocalNetwork     `json:"local_networks,omitempty"`
 	LocalNetwork       legacyDomainLocalNetwork `json:"local_network,omitempty"`
 	AutoEnrollEnabled  bool                     `json:"auto_enroll_enabled,omitempty"`
 }
 
 type adminUpdateDomainRequest struct {
-	Name               *string                   `json:"name,omitempty"`
-	PEM                *string                   `json:"pem,omitempty"`
-	DNSServers         *[]string                 `json:"dns_servers,omitempty"`
-	SearchDomain       *string                   `json:"search_domain,omitempty"`
-	LocalSearchDomains *[]string                 `json:"local_search_domains,omitempty"`
-	OutboundVPN        *string                   `json:"outbound_vpn_config,omitempty"`
-	LocalNetworks      *[]DomainLocalNetwork     `json:"local_networks,omitempty"`
-	LocalNetwork       *legacyDomainLocalNetwork `json:"local_network,omitempty"`
-	AutoEnrollEnabled  *bool                     `json:"auto_enroll_enabled,omitempty"`
-	Access             *DomainAccess             `json:"access,omitempty"`
+	Name                  *string                   `json:"name,omitempty"`
+	PEM                   *string                   `json:"pem,omitempty"`
+	DNSServers            *[]string                 `json:"dns_servers,omitempty"`
+	SearchDomain          *string                   `json:"search_domain,omitempty"`
+	LocalSearchDomains    *[]string                 `json:"local_search_domains,omitempty"`
+	OutboundVPNID         *string                   `json:"outbound_vpn_id,omitempty"`
+	LocalNetworks         *[]DomainLocalNetwork     `json:"local_networks,omitempty"`
+	LocalNetwork          *legacyDomainLocalNetwork `json:"local_network,omitempty"`
+	AutoEnrollEnabled     *bool                     `json:"auto_enroll_enabled,omitempty"`
+	Access                *DomainAccess             `json:"access,omitempty"`
+	Grant                 *grantChange              `json:"grant,omitempty"`
+	PreviousOutboundVPNID *string                   `json:"previous_outbound_vpn_id,omitempty"`
 }
 
 type adminDeleteDomainRequest struct {

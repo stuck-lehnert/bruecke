@@ -13,9 +13,6 @@ export const createEmptyDraft = () => ({
   search_domain: '',
   pem: '',
   local_search_domains: '',
-  outbound_vpn_config: '',
-  outbound_vpn_enabled: false,
-  remove_outbound_vpn: false,
   auto_enroll_enabled: true,
   local_networks: [],
 })
@@ -73,9 +70,6 @@ export const domainDraft = (domain) => ({
   search_domain: domain.search_domain || '',
   pem: '',
   local_search_domains: (domain.local_search_domains || []).join(', '),
-  outbound_vpn_config: '',
-  outbound_vpn_enabled: Boolean(domain.outbound_vpn_enabled),
-  remove_outbound_vpn: false,
   auto_enroll_enabled: Boolean(domain.auto_enroll_enabled),
   local_networks: domainLocalNetworks(domain),
 })

@@ -59,6 +59,7 @@ type RemoteSubnetUpdate struct {
 	ClientIDs *[]string
 	GroupIDs  *[]string
 	Enabled   *bool
+	Grant     *grantChange
 }
 
 type RemoteSubnetStore struct {
@@ -185,6 +186,14 @@ func (s *RemoteSubnetStore) Update(id string, patch RemoteSubnetUpdate) (RemoteS
 	}
 	if patch.GroupIDs != nil {
 		spec.GroupIDs = normalizeIDs(*patch.GroupIDs)
+	}
+	if patch.Grant != nil {
+		switch patch.Grant.Kind {
+		case "peer":
+			spec.ClientIDs = patch.Grant.apply(spec.ClientIDs)
+		case "group":
+			spec.GroupIDs = patch.Grant.apply(spec.GroupIDs)
+		}
 	}
 	if patch.Enabled != nil {
 		spec.Enabled = *patch.Enabled

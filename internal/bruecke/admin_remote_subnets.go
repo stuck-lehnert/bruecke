@@ -63,6 +63,35 @@ func (s *Server) handleAdminRemoteSubnet(w http.ResponseWriter, r *http.Request)
 		}
 		clientIDs := req.ClientIDs
 		groupIDs := req.GroupIDs
+		s.domainPolicyMu.Lock()
+		defer s.domainPolicyMu.Unlock()
+
+		if req.Grant != nil {
+			if clientIDs != nil || groupIDs != nil || req.FreeForAll != nil {
+				http.Error(w, "grant cannot be combined with an access list", http.StatusBadRequest)
+				return
+			}
+			grant := *req.Grant
+			grant.ID = strings.TrimSpace(grant.ID)
+			if grant.ID == "" || (grant.Kind != "peer" && grant.Kind != "group") {
+				http.Error(w, "invalid remote network grant source", http.StatusBadRequest)
+				return
+			}
+			if !grant.Remove {
+				var clients, groups []string
+				if grant.Kind == "peer" {
+					clients = []string{grant.ID}
+				} else {
+					groups = []string{grant.ID}
+				}
+				if _, _, err := s.normalizeAdminAssignments(clients, groups); err != nil {
+					http.Error(w, err.Error(), http.StatusBadRequest)
+					return
+				}
+			}
+			req.Grant = &grant
+		}
+
 		if req.FreeForAll != nil && groupIDs == nil {
 			ids := []string{}
 			if *req.FreeForAll {
@@ -91,7 +120,10 @@ func (s *Server) handleAdminRemoteSubnet(w http.ResponseWriter, r *http.Request)
 				groupIDs = &normalizedGroups
 			}
 		}
-		subnet, err := s.remote.Update(id, RemoteSubnetUpdate{Name: req.Name, Subnets: req.Subnets, ClientIDs: clientIDs, GroupIDs: groupIDs, Enabled: req.Enabled})
+		subnet, err := s.remote.Update(id, RemoteSubnetUpdate{
+			Name: req.Name, Subnets: req.Subnets, ClientIDs: clientIDs, GroupIDs: groupIDs,
+			Enabled: req.Enabled, Grant: req.Grant,
+		})
 		if err != nil {
 			if errors.Is(err, ErrRemoteSubnetNotFound) {
 				http.NotFound(w, r)

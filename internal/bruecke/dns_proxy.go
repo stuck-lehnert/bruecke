@@ -177,7 +177,7 @@ func (p *DNSProxy) resolve(ctx context.Context, query *dns.Msg, home, target Dom
 	client := p.dohClient
 	var dialer *net.Dialer
 	if home.OutboundVPNEnabled {
-		device, mark := domainEgressIdentity(p.inbound, home.ID)
+		device, mark := domainEgressIdentity(p.inbound, home.outboundVPNIdentity())
 		dialer = &net.Dialer{Control: bindEgressSocket(device, mark)}
 		client = newDoHClient(dialer)
 		defer client.CloseIdleConnections()

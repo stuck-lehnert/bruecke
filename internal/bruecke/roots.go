@@ -20,10 +20,11 @@ var ErrRootCertificateNotFound = errors.New("root certificate not found")
 var ErrDomainNotFound = errors.New("domain not found")
 
 type RootState struct {
-	Version      int                        `json:"version"`
-	Certificates map[string]RootCertificate `json:"certificates,omitempty"`
-	Domains      map[string]Domain          `json:"domains,omitempty"`
-	OutboundVPN  map[string]string          `json:"outbound_vpn_configs,omitempty"`
+	Version           int                        `json:"version"`
+	Certificates      map[string]RootCertificate `json:"certificates,omitempty"`
+	Domains           map[string]Domain          `json:"domains,omitempty"`
+	LegacyOutboundVPN map[string]string          `json:"outbound_vpn_configs,omitempty"`
+	OutboundVPNs      map[string]OutboundVPN     `json:"outbound_vpns,omitempty"`
 }
 
 type Domain struct {
@@ -38,6 +39,7 @@ type Domain struct {
 	SearchDomain       string               `json:"search_domain,omitempty"`
 	LocalSearchDomains []string             `json:"local_search_domains,omitempty"`
 	OutboundVPNEnabled bool                 `json:"outbound_vpn_enabled,omitempty"`
+	OutboundVPNID      string               `json:"outbound_vpn_id,omitempty"`
 	LocalNetworks      []DomainLocalNetwork `json:"local_networks,omitempty"`
 	Access             DomainAccess         `json:"access"`
 	AutoEnrollEnabled  bool                 `json:"auto_enroll_enabled"`
@@ -52,7 +54,7 @@ type DomainPatch struct {
 	DNSServers         *[]string
 	SearchDomain       *string
 	LocalSearchDomains *[]string
-	OutboundVPN        *string
+	OutboundVPNID      *string
 	LocalNetworks      *[]DomainLocalNetwork
 	Access             *DomainAccess
 	AutoEnrollEnabled  *bool
@@ -94,7 +96,7 @@ func OpenRootStore(path string, seedFiles []string, seed VPNSettings) (*RootStor
 		path: path,
 		seed: normalizedSeed,
 		state: RootState{
-			Version:      3,
+			Version:      4,
 			Certificates: map[string]RootCertificate{},
 			Domains:      map[string]Domain{},
 		},
@@ -142,11 +144,6 @@ func OpenRootStore(path string, seedFiles []string, seed VPNSettings) (*RootStor
 			return nil, err
 		}
 	}
-	for id, domain := range store.state.Domains {
-		domain.outboundVPN = store.state.OutboundVPN[id]
-		domain.OutboundVPNEnabled = domain.outboundVPN != ""
-		store.state.Domains[id] = domain
-	}
 	return store, nil
 }
 
@@ -155,7 +152,7 @@ func (s *RootStore) Domains() []Domain {
 	defer s.mu.Unlock()
 	domains := make([]Domain, 0, len(s.state.Domains))
 	for _, domain := range s.state.Domains {
-		domains = append(domains, copyDomain(domain))
+		domains = append(domains, s.resolveOutboundVPNLocked(domain))
 	}
 	sort.Slice(domains, func(i, j int) bool {
 		return domains[i].Name < domains[j].Name
@@ -170,28 +167,32 @@ func (s *RootStore) Domain(id string) (Domain, error) {
 	if !ok {
 		return Domain{}, ErrDomainNotFound
 	}
-	return copyDomain(domain), nil
+	return s.resolveOutboundVPNLocked(domain), nil
 }
 
-func (s *RootStore) AddDomain(name, pemData string, dns []string, searchDomain string, localSearchDomains []string, localNetworks []DomainLocalNetwork, autoEnroll bool, now time.Time, outboundVPN ...string) (Domain, error) {
+func (s *RootStore) AddDomain(name, pemData string, dns []string, searchDomain string, localSearchDomains []string, localNetworks []DomainLocalNetwork, autoEnroll bool, now time.Time, outboundVPNID ...string) (Domain, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	var profileID string
+	if len(outboundVPNID) > 0 {
+		profileID = strings.TrimSpace(outboundVPNID[0])
+		if _, ok := s.state.OutboundVPNs[profileID]; profileID != "" && !ok {
+			return Domain{}, ErrOutboundVPNNotFound
+		}
+	}
 
 	domain, err := s.addDomainLocked(name, pemData, dns, searchDomain, localSearchDomains, localNetworks, autoEnroll, now)
 	if err != nil {
 		return Domain{}, err
 	}
-	if len(outboundVPN) != 0 {
-		domain.outboundVPN = outboundVPN[0]
-		domain.OutboundVPNEnabled = domain.outboundVPN != ""
-		s.setDomainLocked(domain)
-	}
+	domain.OutboundVPNID = profileID
+	s.state.Domains[domain.ID] = domain
 	if err := s.saveLocked(); err != nil {
 		delete(s.state.Domains, domain.ID)
-		delete(s.state.OutboundVPN, domain.ID)
 		return Domain{}, err
 	}
-	return copyDomain(domain), nil
+	return s.resolveOutboundVPNLocked(domain), nil
 }
 
 func (s *RootStore) UpdateDomain(id string, patch DomainPatch) (Domain, error) {
@@ -231,9 +232,12 @@ func (s *RootStore) UpdateDomain(id string, patch DomainPatch) (Domain, error) {
 		}
 		domain.LocalSearchDomains = aliases
 	}
-	if patch.OutboundVPN != nil {
-		domain.outboundVPN = *patch.OutboundVPN
-		domain.OutboundVPNEnabled = domain.outboundVPN != ""
+	if patch.OutboundVPNID != nil {
+		id := strings.TrimSpace(*patch.OutboundVPNID)
+		if _, ok := s.state.OutboundVPNs[id]; id != "" && !ok {
+			return Domain{}, ErrOutboundVPNNotFound
+		}
+		domain.OutboundVPNID = id
 	}
 	if patch.LocalNetworks != nil {
 		localNetworks, err := normalizeDomainLocalNetworks(*patch.LocalNetworks)
@@ -265,24 +269,12 @@ func (s *RootStore) UpdateDomain(id string, patch DomainPatch) (Domain, error) {
 		domain.AutoEnrollEnabled = false
 	}
 	domain.UpdatedAt = s.nowUTC()
-	s.setDomainLocked(domain)
+	s.state.Domains[domain.ID] = domain
 	if err := s.saveLocked(); err != nil {
-		s.setDomainLocked(previous)
+		s.state.Domains[domain.ID] = previous
 		return Domain{}, err
 	}
-	return copyDomain(domain), nil
-}
-
-func (s *RootStore) setDomainLocked(domain Domain) {
-	s.state.Domains[domain.ID] = domain
-	if domain.outboundVPN == "" {
-		delete(s.state.OutboundVPN, domain.ID)
-		return
-	}
-	if s.state.OutboundVPN == nil {
-		s.state.OutboundVPN = make(map[string]string)
-	}
-	s.state.OutboundVPN[domain.ID] = domain.outboundVPN
+	return s.resolveOutboundVPNLocked(domain), nil
 }
 
 func (s *RootStore) Delete(id string) error {
@@ -295,9 +287,8 @@ func (s *RootStore) Delete(id string) error {
 		return ErrDomainNotFound
 	}
 	delete(s.state.Domains, id)
-	delete(s.state.OutboundVPN, id)
 	if err := s.saveLocked(); err != nil {
-		s.setDomainLocked(domain)
+		s.state.Domains[id] = domain
 		return err
 	}
 	return nil
@@ -354,7 +345,7 @@ func (s *RootStore) VerifyClientCertificate(cert *x509.Certificate, chain []*x50
 			pool.AddCert(rootCert)
 		}
 		if _, err := cert.Verify(x509.VerifyOptions{Roots: pool, Intermediates: intermediates, CurrentTime: now, KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}); err == nil {
-			return copyDomain(domain), nil
+			return s.resolveOutboundVPNLocked(domain), nil
 		}
 	}
 	return Domain{}, fmt.Errorf("client certificate was not verified")
@@ -517,7 +508,18 @@ func (s *RootStore) migrateLocked(now time.Time) error {
 		}
 	}
 	s.nextPool = maxPool + 1
-	s.state.Version = 3
+	if s.state.Version < 4 {
+		s.migrateOutboundVPNsLocked()
+		s.state.Version = 4
+	}
+	for _, domain := range s.state.Domains {
+		if domain.OutboundVPNID != "" {
+			profile, ok := s.state.OutboundVPNs[domain.OutboundVPNID]
+			if !ok || strings.TrimSpace(profile.Config) == "" {
+				return fmt.Errorf("domain %s references a missing outbound VPN configuration", domain.ID)
+			}
+		}
+	}
 	s.state.Certificates = nil
 	return nil
 }

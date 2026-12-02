@@ -77,7 +77,9 @@ Each enrollment rotates the computer's WireGuard key while retaining its assigne
 
 ## Manage access
 
-The network map is the admin workspace. Domains contain their devices, while groups, remote subnets, and outbound VPNs appear alongside them. An arrow points from the source of a configured access grant to its destination; it doesn't indicate current connectivity or expose the network in the reverse direction. Dashed grey arrows mark grants disabled at the source device or remote subnet.
+The network map is the admin workspace. Domains contain their devices, while groups, remote subnets, and outbound VPNs appear alongside them. An arrow points from the source to the destination; it doesn't indicate current connectivity or grant access in the reverse direction. Dashed grey arrows mark grants disabled at the source device or remote subnet.
+
+Drag the output port on a device, group, or domain onto an eligible destination, then confirm. You can also select the port and destination in turn, including by keyboard. To remove an explicit connection, use the disconnect button in the selected node's **Connections** list. Separate or inherited grants are not removed along with that connection.
 
 Select a node or arrow to inspect it. Use a domain's device toggle or search by name, address, subnet, or search domain to find a device that isn't shown yet. Drag the background to move around, and use the zoom controls or **Fit to view** to return to the overview. **Add** opens enrollment and creation actions; **Tools** holds logs, activity, and the operator guide.
 
@@ -117,9 +119,11 @@ New client profiles use only their own gateway IP as the DNS server (port 53 is 
 
 ### Outbound WireGuard per domain
 
-In the domain editor, upload or paste an **Outbound WireGuard** configuration for the VPN exit. Brücke routes that domain's internet traffic, including requests to the global secure DNS upstreams, through the exit. Routes between WireGuard devices and to existing remote subnets still follow their access grants. DNS for configured search domains still goes to those domains' resolvers.
+Choose **Add → Add VPN exit** and paste a WireGuard configuration. An exit can be saved without connecting it to a domain. To use it, connect a domain's output port to the exit on the map. A domain can use one exit at a time; multiple domains can share the same exit. Existing outbound VPN configurations are moved to their own nodes on upgrade and stay connected to their domains.
 
-Use a single `[Peer]` with an `Endpoint` and at least one default route in `AllowedIPs` (`0.0.0.0/0` or `::/0`) with a matching `[Interface] Address`. Brücke manages routes and DNS itself and does not execute `wg-quick` hooks. If the profile lists both default routes but provides only an IPv4 tunnel address, Brücke accepts it as an IPv4-only exit and blocks IPv6 internet traffic for that domain. An IPv6-only exit likewise blocks IPv4 internet traffic. There is no fallback to the normal internet connection when the tunnel is down. Remove the exit in the domain editor to restore normal routing.
+Brücke routes the connected domain's internet traffic, including requests to the global secure DNS upstreams, through the exit. Routes between WireGuard devices and to existing remote subnets still follow their access grants. DNS for configured search domains still goes to those domains' resolvers.
+
+Use a single `[Peer]` with an `Endpoint` and at least one default route in `AllowedIPs` (`0.0.0.0/0` or `::/0`) with a matching `[Interface] Address`. Brücke manages routes and DNS itself and does not execute `wg-quick` hooks. If the profile lists both default routes but provides only an IPv4 tunnel address, Brücke accepts it as an IPv4-only exit and blocks IPv6 internet traffic for that domain. An IPv6-only exit likewise blocks IPv4 internet traffic. There is no fallback to the normal internet connection when the tunnel is down. Disconnect the domain from its exit to restore normal routing.
 
 The endpoint's IP family is independent of the traffic inside the tunnel. An IPv4 endpoint can carry IPv6 traffic if your provider assigns an IPv6 tunnel address and the profile includes `::/0`. Private domain and remote-network access still follow their own access rules.
 

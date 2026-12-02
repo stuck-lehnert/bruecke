@@ -69,37 +69,6 @@ export function DomainForm({ draft, busy, submitLabel, busyLabel, onChange, onCa
         </label>
       </fieldset>
       <InfoDisclosure
-        title={t('ui.outbound_vpn')}
-        meta={t(draft.outbound_vpn_enabled ? 'ui.outbound_vpn_configured' : 'ui.none')}
-      >
-        <div className="disclosure-body">
-          <label>
-            {t('ui.outbound_vpn_config')}
-            <TextArea
-              value={draft.outbound_vpn_config}
-              onChange={(event) => onChange('outbound_vpn_config', event.target.value)}
-              placeholder="[Interface]"
-              rows={7}
-              maxLength={16384}
-              autoComplete="off"
-              spellCheck={false}
-              disabled={draft.remove_outbound_vpn}
-            />
-            <small className="muted">{t('ui.outbound_vpn_help')}</small>
-          </label>
-          {draft.outbound_vpn_enabled && (
-            <label>
-              <input
-                type="checkbox"
-                checked={draft.remove_outbound_vpn}
-                onChange={(event) => onChange('remove_outbound_vpn', event.target.checked)}
-              />{' '}
-              {t('ui.outbound_vpn_remove')}
-            </label>
-          )}
-        </div>
-      </InfoDisclosure>
-      <InfoDisclosure
         title={t('ui.local_network_auto_disable')}
         meta={tr(
           networks.length === 0

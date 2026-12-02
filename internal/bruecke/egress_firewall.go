@@ -14,7 +14,7 @@ import (
 type domainEgress struct {
 	device string
 	mark   uint32
-	pools  [2]netip.Prefix
+	pools  []netip.Prefix
 	raw    string
 }
 

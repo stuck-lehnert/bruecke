@@ -20,6 +20,7 @@ type domainEgressRuntime struct {
 
 func domainEgressSpecs(inbound string, domains []Domain) ([]domainEgress, error) {
 	var specs []domainEgress
+	profiles := make(map[string]int)
 	marks := make(map[uint32]bool)
 	devices := make(map[string]bool)
 	for _, domain := range domains {
@@ -30,12 +31,18 @@ func domainEgressSpecs(inbound string, domains []Domain) ([]domainEgress, error)
 		if err != nil {
 			return nil, err
 		}
-		dev, mark := domainEgressIdentity(inbound, domain.ID)
+		id := domain.outboundVPNIdentity()
+		if index, exists := profiles[id]; exists {
+			specs[index].pools = append(specs[index].pools, v4, v6)
+			continue
+		}
+		dev, mark := domainEgressIdentity(inbound, id)
 		if dev == inbound || devices[dev] || marks[mark] {
 			return nil, fmt.Errorf("outbound VPN interface or routing table collision")
 		}
 		marks[mark], devices[dev] = true, true
-		specs = append(specs, domainEgress{device: dev, mark: mark, pools: [2]netip.Prefix{v4, v6}, raw: domain.outboundVPN})
+		profiles[id] = len(specs)
+		specs = append(specs, domainEgress{device: dev, mark: mark, pools: []netip.Prefix{v4, v6}, raw: domain.outboundVPN})
 	}
 	return specs, nil
 }

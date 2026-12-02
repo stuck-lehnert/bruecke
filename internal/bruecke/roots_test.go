@@ -90,7 +90,7 @@ func TestRootStoreMigratesLegacyLocalNetworkToProfiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read migrated store: %v", err)
 	}
-	if !strings.Contains(string(persisted), `"version": 3`) || !strings.Contains(string(persisted), `"local_networks"`) {
+	if !strings.Contains(string(persisted), `"version": 4`) || !strings.Contains(string(persisted), `"local_networks"`) {
 		t.Fatalf("migration was not persisted: %s", persisted)
 	}
 }

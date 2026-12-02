@@ -6,6 +6,7 @@ export function useAdminData() {
   const [remoteSubnets, setRemoteSubnets] = useState([])
   const [groups, setGroups] = useState([])
   const [domains, setDomains] = useState([])
+  const [outboundVPNs, setOutboundVPNs] = useState([])
   const [statusError, setStatusError] = useState('')
   const [error, setError] = useState('')
   const [configReady, setConfigReady] = useState(false)
@@ -20,15 +21,19 @@ export function useAdminData() {
     applyClientResponse(data)
   }
 
-  const loadAdminConfig = async () => {
-    const [remoteData, domainData, groupData] = await Promise.all([
+  const loadAdminConfig = async (active = () => true) => {
+    const [remoteData, domainData, groupData, vpnData] = await Promise.all([
       api('/api/admin/remote-subnets'),
       api('/api/admin/domains'),
       api('/api/admin/groups'),
+      api('/api/admin/outbound-vpns'),
     ])
+    if (!active()) return
+
     setRemoteSubnets(remoteData.subnets || [])
     setDomains(domainData.domains || [])
     setGroups(groupData.groups || [])
+    setOutboundVPNs(vpnData.outbound_vpns || [])
     setConfigReady(true)
   }
 
@@ -58,17 +63,7 @@ export function useAdminData() {
 
     const refreshAdminConfig = async () => {
       try {
-        const [remoteData, domainData, groupData] = await Promise.all([
-          api('/api/admin/remote-subnets'),
-          api('/api/admin/domains'),
-          api('/api/admin/groups'),
-        ])
-        if (!cancelled) {
-          setRemoteSubnets(remoteData.subnets || [])
-          setDomains(domainData.domains || [])
-          setGroups(groupData.groups || [])
-          setConfigReady(true)
-        }
+        await loadAdminConfig(() => !cancelled)
       } catch (err) {
         if (!cancelled) setError(err.message)
       }
@@ -130,6 +125,8 @@ export function useAdminData() {
     setGroups,
     domains,
     setDomains,
+    outboundVPNs,
+    setOutboundVPNs,
     statusError,
     configReady,
     error,

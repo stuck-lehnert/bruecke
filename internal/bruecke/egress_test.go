@@ -2,6 +2,7 @@ package bruecke
 
 import (
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -110,7 +111,11 @@ func TestOutboundVPNPersistenceAndClientRouting(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	domain, err := store.AddDomain("VPN exit", "", nil, "local.example", nil, nil, false, time.Now(), testEgressConfig)
+	profile, err := store.AddOutboundVPN("Exit", testEgressConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	domain, err := store.AddDomain("VPN exit", "", nil, "local.example", nil, nil, false, time.Now(), profile.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,11 +143,73 @@ func TestOutboundVPNPersistenceAndClientRouting(t *testing.T) {
 	}
 
 	empty := ""
-	domain, err = store.UpdateDomain(domain.ID, DomainPatch{OutboundVPN: &empty})
+	domain, err = store.UpdateDomain(domain.ID, DomainPatch{OutboundVPNID: &empty})
 	if err != nil || domain.OutboundVPNEnabled || domain.outboundVPN != "" {
 		t.Fatal("outbound VPN was not removed")
 	}
 	if got := allowedIPsWithDomainAccess(base, []Domain{domain}, nil, client); got != base {
 		t.Fatalf("expected the original routing after removal, got %q", got)
+	}
+}
+
+func TestLegacyOutboundVPNMigratesWithoutChangingItsRouteIdentity(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "domains.json")
+	store, err := OpenRootStore(path, nil, testVPNSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	domain, err := store.AddDomain("Office", "", nil, "local.example", nil, nil, false, time.Now(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.state.Version = 3
+	store.state.LegacyOutboundVPN = map[string]string{domain.ID: testEgressConfig}
+	if err := store.saveLocked(); err != nil {
+		t.Fatal(err)
+	}
+
+	store, err = OpenRootStore(path, nil, testVPNSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	domain, err = store.Domain(domain.ID)
+	if err != nil || domain.OutboundVPNID != domain.ID || domain.outboundVPN != testEgressConfig {
+		t.Fatalf("legacy assignment was not retained: %v", err)
+	}
+	profiles := store.OutboundVPNs()
+	if len(profiles) != 1 || profiles[0].ID != domain.ID || profiles[0].Name != "Office" {
+		t.Fatalf("expected one independent profile for Office, got %+v", profiles)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil || strings.Contains(string(data), "outbound_vpn_configs") {
+		t.Fatalf("migration was not persisted: %v", err)
+	}
+}
+
+func TestSharedOutboundVPNUsesOneTunnel(t *testing.T) {
+	store, err := OpenRootStore(filepath.Join(t.TempDir(), "domains.json"), nil, testVPNSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	profile, err := store.AddOutboundVPN("Shared", testEgressConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	specs, err := domainEgressSpecs("wg0", store.Domains())
+	if err != nil || len(specs) != 0 {
+		t.Fatalf("an unassigned exit should not create a tunnel: %v", err)
+	}
+
+	for _, name := range []string{"Office", "Home"} {
+		if _, err := store.AddDomain(name, "", nil, "local.example", nil, nil, false, time.Now(), profile.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	specs, err = domainEgressSpecs("wg0", store.Domains())
+	if err != nil || len(specs) != 1 || len(specs[0].pools) != 4 {
+		t.Fatalf("expected one tunnel with both domains' IPv4/IPv6 pools: %v", err)
+	}
+	if err := store.DeleteOutboundVPN(profile.ID); err != ErrOutboundVPNInUse {
+		t.Fatalf("an assigned exit must not be deleted: %v", err)
 	}
 }

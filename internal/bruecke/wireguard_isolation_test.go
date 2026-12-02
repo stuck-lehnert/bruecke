@@ -145,7 +145,7 @@ func TestWireGuardDomainIsolationIntegration(t *testing.T) {
 	egress := domainEgressRules(egressTable, iface, []domainEgress{{
 		device: "vpn-exit",
 		mark:   0x40000000,
-		pools:  [2]netip.Prefix{netip.MustParsePrefix(ipv4[0]), netip.MustParsePrefix(ipv6[0])},
+		pools:  []netip.Prefix{netip.MustParsePrefix(ipv4[0]), netip.MustParsePrefix(ipv6[0])},
 	}}, ipv4, ipv6)
 	fixtures := map[string]string{
 		"isolated.nft": rules, "shared.nft": shared, "reversed.nft": reversed, "egress.nft": egress,
