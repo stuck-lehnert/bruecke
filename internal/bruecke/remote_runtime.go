@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -25,6 +26,7 @@ type RemoteSubnetRuntime struct {
 
 type remoteOpenVPNProcess struct {
 	cmd           *exec.Cmd
+	done          chan struct{}
 	configHash    string
 	interfaceName string
 }
@@ -116,22 +118,32 @@ func (r *RemoteSubnetRuntime) startLocked(ctx context.Context, spec RemoteSubnet
 		_ = logFile.Close()
 		return fmt.Errorf("start OpenVPN %s: %w", spec.Name, err)
 	}
-	r.processes[spec.ID] = &remoteOpenVPNProcess{cmd: cmd, configHash: hash, interfaceName: interfaceName}
+	process := &remoteOpenVPNProcess{
+		cmd:           cmd,
+		done:          make(chan struct{}),
+		configHash:    hash,
+		interfaceName: interfaceName,
+	}
+	r.processes[spec.ID] = process
 	if r.logger != nil {
 		r.logger.Printf("remote subnet started id=%s name=%s interface=%s", spec.ID, spec.Name, interfaceName)
 	}
-	go func(id, name string, cmd *exec.Cmd, logFile *os.File) {
+
+	go func() {
 		err := cmd.Wait()
 		_ = logFile.Close()
-		if r.logger != nil && err != nil {
-			r.logger.Printf("remote subnet exited id=%s name=%s: %v", id, name, err)
-		}
+		close(process.done)
+
 		r.mu.Lock()
-		if current, ok := r.processes[id]; ok && current.cmd == cmd {
-			delete(r.processes, id)
+		defer r.mu.Unlock()
+		if r.processes[spec.ID] != process {
+			return
 		}
-		r.mu.Unlock()
-	}(spec.ID, spec.Name, cmd, logFile)
+		delete(r.processes, spec.ID)
+		if r.logger != nil && err != nil {
+			r.logger.Printf("remote subnet exited id=%s name=%s: %v", spec.ID, spec.Name, err)
+		}
+	}()
 	return nil
 }
 
@@ -140,10 +152,21 @@ func (r *RemoteSubnetRuntime) stopLocked(id string) {
 	if process == nil {
 		return
 	}
-	if process.cmd.Process != nil {
-		_ = process.cmd.Process.Kill()
-	}
 	delete(r.processes, id)
+
+	// Let OpenVPN remove its routes and DCO interface before reusing the device name.
+	_ = process.cmd.Process.Signal(syscall.SIGTERM)
+	timer := time.NewTimer(2 * time.Second)
+	defer timer.Stop()
+	select {
+	case <-process.done:
+	case <-timer.C:
+		if r.logger != nil {
+			r.logger.Printf("remote subnet did not stop gracefully id=%s interface=%s", id, process.interfaceName)
+		}
+		_ = process.cmd.Process.Kill()
+		<-process.done
+	}
 }
 
 func (r *RemoteSubnetRuntime) applyFirewallLocked(ctx context.Context, specs map[string]RemoteSubnetSpec, clients []Client) error {
