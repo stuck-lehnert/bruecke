@@ -49,6 +49,20 @@ jobs:
       - run: scripts/check
       - run: python3 -m unittest discover -s scripts/tests -p 'test_*.py'
 
+  wireguard-e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Enable network devices
+        run: |
+          sudo modprobe wireguard
+          sudo modprobe tun
+      - name: Test live VPN traffic across a management replacement
+        env:
+          BRUECKE_E2E_RUNTIME: docker
+        run: scripts/test-e2e
+
   windows-powershell:
     runs-on: windows-latest
     steps:

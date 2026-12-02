@@ -26,7 +26,7 @@ pick_runtime() {
 	exit 1
 }
 
-RUNTIME=$(pick_runtime)
+RUNTIME=${BRUECKE_E2E_RUNTIME:-$(pick_runtime)}
 
 SUFFIX="${BRUECKE_E2E_ID:-$$-$RANDOM}"
 APP_IMAGE="bruecke:e2e-$SUFFIX"
