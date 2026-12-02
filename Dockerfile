@@ -1,4 +1,4 @@
-FROM node:22-alpine AS web
+FROM node:26-alpine AS web
 
 WORKDIR /web
 COPY web/package*.json web/index.html web/vite.config.js ./
@@ -6,7 +6,7 @@ COPY web/src ./src
 RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi \
 	&& npm run build
 
-FROM golang:1.26-alpine AS build
+FROM golang:1.27-alpine AS build
 
 WORKDIR /src
 COPY go.mod go.sum ./
@@ -14,7 +14,7 @@ COPY cmd ./cmd
 COPY internal ./internal
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/bruecked ./cmd/bruecked
 
-FROM alpine:3.20
+FROM alpine:3.24
 
 RUN apk add --no-cache ca-certificates iproute2 iptables nftables openvpn wireguard-tools
 COPY --from=build /out/bruecked /usr/local/bin/bruecked
