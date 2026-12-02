@@ -69,6 +69,7 @@ class ShellScriptTests(unittest.TestCase):
         self.assertEqual(self.state().get("calls", []), [])
 
     def test_gateway_rules_are_dual_stack_and_idempotent(self):
+        (self.root / "key file").write_text("test WireGuard key\n")
         arguments = (
             "wg-test", "10.44.0.1/24,fd44::1/64", "51820", "key file",
             "auto", "10.44.0.0/24,10.45.0.0/24", "fd44::/64,fd45::/64",
@@ -78,7 +79,8 @@ class ShellScriptTests(unittest.TestCase):
         state = self.state()
         self.assertEqual(len(state["rules"]), 8)
         self.assertEqual(set(state["rules"].values()), {1})
-        self.assertIn(["wg", "set", "wg-test", "private-key", "key file", "listen-port", "51820"], state["calls"])
+        self.assertIn(["wg", "set", "wg-test", "private-key", "/dev/stdin", "listen-port", "51820"], state["calls"])
+        self.assertEqual(state["wg_key_input"], "test WireGuard key\n")
         self.assertIn(["ip", "address", "replace", "fd44::1/64", "dev", "wg-test"], state["calls"])
         self.assertTrue(all("eth-test" in json.loads(rule) for rule in state["rules"]))
 
@@ -88,8 +90,17 @@ class ShellScriptTests(unittest.TestCase):
         self.assertEqual(self.state()["interfaces"], [])
 
     def test_gateway_none_does_not_touch_firewall(self):
+        (self.root / "key").write_text("test WireGuard key")
         self.run_script("bruecke-wg-up", "wg-test", "10.44.0.1/24", "51820", "key", "none")
         self.assertNotIn("rules", self.state())
+        self.assertEqual(self.state()["wg_key_input"], "test WireGuard key\n")
+
+    def test_gateway_rejects_missing_key_before_changing_interface(self):
+        result = self.run_script(
+            "bruecke-wg-up", "wg-test", "10.44.0.1/24", "51820", "missing.key", "none", expected=1,
+        )
+        self.assertIn("cannot read WireGuard private key file: missing.key", result.stderr)
+        self.assertEqual(self.state().get("calls", []), [])
 
     def test_peer_commands_preserve_arguments(self):
         public_key = "public key with spaces="

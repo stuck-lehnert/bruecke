@@ -95,11 +95,19 @@ setup_gateway() {
 	fi
 }
 
+private_key=
+if ! IFS= read -r private_key < "$private_key_file" && [ -z "$private_key" ]; then
+	echo "cannot read WireGuard private key file: $private_key_file" >&2
+	exit 1
+fi
+
 if ! ip link show dev "$interface" >/dev/null 2>&1; then
 	ip link add dev "$interface" type wireguard
 fi
 
-wg set "$interface" private-key "$private_key_file" listen-port "$listen_port"
+# Stream the key without asking wg to reopen the mounted data file.
+printf '%s\n' "$private_key" | wg set "$interface" private-key /dev/stdin listen-port "$listen_port"
+
 # Keep list splitting local instead of changing IFS for the rest of the script.
 (
 	IFS=,

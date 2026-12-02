@@ -90,6 +90,8 @@ def run_command(command, arguments, state):
             sys.stdout.write(Path(arguments[0]).read_text())
     elif command == "wg" and arguments[0] == "show":
         print(state.get("peers", "public-key"))
+    elif command == "wg" and arguments[2:4] == ["private-key", "/dev/stdin"]:
+        state["wg_key_input"] = sys.stdin.read()
     elif command == "openssl":
         Path(arguments[arguments.index("-out") + 1]).write_bytes(b"signature")
     elif command == "curl":
