@@ -8,13 +8,19 @@ import { Button, Input, TextArea } from '../../components/forms.jsx'
 import { ExpandableRow, Pill, PillList } from '../../components/details.jsx'
 import { WireGuardQR } from './WireGuardQR.jsx'
 
-export function ManualEnrollment({ domains, onEnroll, onError }) {
+export function ManualEnrollment({
+  domains,
+  onEnroll,
+  onError,
+  initialDomain = '',
+  openOnMount = false,
+}) {
   const [hostname, setHostname] = useState('')
-  const [domainID, setDomainID] = useState('')
+  const [domainID, setDomainID] = useState(initialDomain)
   const [result, setResult] = useState(null)
   const [copyState, setCopyState] = useState('')
   const [busy, setBusy] = useState(false)
-  const [modalOpen, setModalOpen] = useState(false)
+  const [modalOpen, setModalOpen] = useState(openOnMount)
   const [configOpen, setConfigOpen] = useState(false)
   const [qrOpen, setQROpen] = useState(false)
 

@@ -77,12 +77,16 @@ Each enrollment rotates the computer's WireGuard key while retaining its assigne
 
 ## Manage access
 
-The admin UI lets you:
+The network map is the admin workspace. Domains contain their devices, while groups, remote subnets, and outbound VPNs appear alongside them. An arrow points from the source of a configured access grant to its destination; it doesn't indicate current connectivity or expose the network in the reverse direction. Dashed grey arrows mark grants disabled at the source device or remote subnet.
+
+Select a node or arrow to inspect it. Use a domain's device toggle or search by name, address, subnet, or search domain to find a device that isn't shown yet. Drag the background to move around, and use the zoom controls or **Fit to view** to return to the overview. **Add** opens enrollment and creation actions; **Tools** holds logs, activity, and the operator guide.
+
+From the map you can:
 
 - Create, rename, edit, and delete domains; set their CA certificate, DNS, search domain, and local-network profiles. Deleting a domain requires the admin password and removal of its enrolled computers and access grants.
 - See enrolled computers, connection status, certificate details, and assigned addresses. Disable, remove, or manually enroll a computer.
 - Grant access to remote subnets by computer or by group. Built-in all-computer and domain groups are available alongside custom groups.
-- Under **Domains → Access**, make a domain's VPN network available to selected devices, custom groups, or entire other domains.
+- Select a domain and choose **Edit access** to make its VPN network available to selected devices, custom groups, or entire other domains.
 - Inspect uploaded bootstrap logs and seven days of VPN decisions, including the network evidence behind each decision.
 
 After issuing a manual WireGuard configuration, you can download the `.conf` file or choose **Show QR code** and scan it in the WireGuard app. The code is generated locally in the browser and contains the same private key as the download. Treat both as confidential.

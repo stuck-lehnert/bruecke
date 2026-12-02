@@ -1,11 +1,16 @@
 import React from 'react'
 import { Button as HeroButton, Dropdown, Label } from '@heroui/react'
 
-export function ActionMenu({ label = 'Actions', items }) {
+export function ActionMenu({ label = 'Actions', items, trigger, primary }) {
   return (
     <Dropdown>
-      <HeroButton aria-label={label} variant="secondary" size="sm" isIconOnly>
-        •••
+      <HeroButton
+        aria-label={label}
+        variant={primary ? 'primary' : 'secondary'}
+        size="sm"
+        isIconOnly={!trigger}
+      >
+        {trigger || '•••'}
       </HeroButton>
       <Dropdown.Popover placement="bottom end">
         <Dropdown.Menu

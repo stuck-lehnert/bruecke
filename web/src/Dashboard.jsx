@@ -1,13 +1,13 @@
-import React, { useState } from 'react'
+import React, { useMemo, useState } from 'react'
 import { PeersPanel } from './features/peers/PeersPanel.jsx'
 import { api } from './api.js'
 import { useAdminData } from './hooks/useAdminData.js'
 import { t } from './i18n.jsx'
-import { clientLabel, filterClients, upsertClient } from './helpers.js'
+import { clientLabel, upsertClient } from './helpers.js'
 import { Shell } from './layout.jsx'
 import { Button } from './components/forms.jsx'
 import { Notice } from './components/Notice.jsx'
-import { AdminNavigation } from './components/AdminNavigation.jsx'
+import { ActionMenu } from './components/ActionMenu.jsx'
 import { ConfirmModal } from './components/ConfirmModal.jsx'
 import { WikiPanel } from './features/WikiPanel.jsx'
 import { VPNActivityPanel } from './features/operations/VPNActivityPanel.jsx'
@@ -17,6 +17,21 @@ import { GroupsPanel } from './features/groups/GroupsPanel.jsx'
 import { ManualEnrollment } from './features/enrollment/ManualEnrollment.jsx'
 import { SSHClientEnrollment } from './features/enrollment/SSHClientEnrollment.jsx'
 import { DomainsPanel } from './features/domains/DomainsPanel.jsx'
+import { MapIcon, nodeTitle, TopologyCanvas } from './features/topology/TopologyCanvas.jsx'
+import { MapInspector, MapSearch } from './features/topology/MapControls.jsx'
+import { buildTopology, nodeKey } from './features/topology/topology.js'
+import './features/topology/topology.css'
+
+const operationTitles = {
+  logs: 'ui.bootstrap_logs',
+  activity: 'ui.vpn_activity',
+  wiki: 'ui.wiki',
+  manual: 'ui.manual_enrollment',
+  ssh: 'ssh.enrollment_title',
+  'create-domain': 'ui.create_domain',
+  'create-group': 'ui.create_group',
+  'create-remote': 'ui.add_remote_subnet',
+}
 
 export function Dashboard({ onLogout }) {
   const {
@@ -29,6 +44,7 @@ export function Dashboard({ onLogout }) {
     domains,
     setDomains,
     statusError,
+    configReady,
     error,
     setError,
     load,
@@ -37,13 +53,34 @@ export function Dashboard({ onLogout }) {
   } = useAdminData()
   const [busyHost, setBusyHost] = useState('')
   const [busyDomain, setBusyDomain] = useState('')
-  const [activeTab, setActiveTab] = useState('peers')
-  const [expandedPeerID, setExpandedPeerID] = useState('')
-  const [logFilterClientID, setLogFilterClientID] = useState('')
-  const [vpnFilterClientID, setVPNFilterClientID] = useState('')
-  const [peerQuery, setPeerQuery] = useState('')
-  const [peerStatus, setPeerStatus] = useState('all')
+  const [panel, setPanel] = useState(null)
+  const [expandedDomain, setExpandedDomain] = useState('')
+  const [centerRequest, setCenterRequest] = useState(null)
   const [clientToRemove, setClientToRemove] = useState(null)
+
+  const map = useMemo(
+    () => buildTopology({ clients, domains, groups, remoteSubnets }, expandedDomain),
+    [clients, domains, groups, remoteSubnets, expandedDomain],
+  )
+  const selected = map.nodes.get(panel?.key)
+  const focusedEdge = panel?.edge && map.edges.find((edge) => edge.key === panel.edge)
+  const mode = panel?.mode
+
+  const select = (key, center = false, action, edge) => {
+    const node = map.nodes.get(key)
+    if (node?.kind === 'peer' && !map.visible.has(key)) setExpandedDomain(node.entry.domain_id)
+    setPanel({ key, action, edge })
+    setCenterRequest({ key, revealOnly: !center })
+  }
+
+  const open = (nextMode, context = '') => setPanel({ mode: nextMode, context })
+  const chooseCreated = (kind) => (entry) => select(nodeKey(kind, entry.id), true)
+
+  const enroll = (client) => {
+    setClients((current) => upsertClient(current, client))
+    setExpandedDomain(client.domain_id)
+    setCenterRequest({ key: nodeKey('peer', client.id) })
+  }
 
   const toggleClient = async (client) => {
     setBusyHost(client.id)
@@ -81,126 +118,212 @@ export function Dashboard({ onLogout }) {
     onLogout()
   }
 
-  const visibleClients = filterClients(clients, peerQuery, peerStatus)
+  const domainProps = {
+    domains,
+    clients,
+    groups,
+    busyDomain,
+    setBusyDomain,
+    onChange: setDomains,
+    onRefresh: () => loadAdminConfig().catch((err) => setError(err.message)),
+    onError: setError,
+    onCreated: chooseCreated('domain'),
+  }
+  const groupProps = {
+    groups,
+    clients,
+    onChange: setGroups,
+    onClientsReload: loadClients,
+    onAdminConfigReload: loadAdminConfig,
+    onError: setError,
+    onCreated: chooseCreated('group'),
+  }
+  const remoteProps = {
+    subnets: remoteSubnets,
+    clients,
+    groups,
+    onChange: setRemoteSubnets,
+    onError: setError,
+    onCreated: chooseCreated('remote'),
+  }
+
+  const tools = [
+    { label: t('ui.refresh'), onAction: load },
+    { label: t('ui.bootstrap_logs'), onAction: () => open('logs') },
+    { label: t('ui.vpn_activity'), onAction: () => open('activity') },
+    {
+      label: t('ui.download_gpo_startup_script'),
+      onAction: () => {
+        window.location.href = '/api/admin/windows-bootstrap.ps1'
+      },
+    },
+    { label: t('ui.wiki'), onAction: () => open('wiki') },
+  ]
+  const createItems = [
+    { label: t('ui.create_domain'), onAction: () => open('create-domain') },
+    { label: t('ui.add_remote_subnet'), onAction: () => open('create-remote') },
+    { label: t('ui.create_group'), onAction: () => open('create-group') },
+    { label: t('ui.issue_config'), disabled: !domains.length, onAction: () => open('manual') },
+    { label: t('ssh.add_client'), disabled: !domains.length, onAction: () => open('ssh') },
+  ]
 
   return (
     <Shell
-      title={t('ui.bruecke_admin')}
+      canvas
       action={
         <Button className="ghost" onClick={logout}>
           {t('ui.logout')}
         </Button>
       }
     >
-      <AdminNavigation activeTab={activeTab} onChange={setActiveTab} />
-      {statusError && (
-        <Notice status="warning">
-          {t('ui.wireguard_status_unavailable_spaced')}
-          {statusError}
-        </Notice>
-      )}
-      {error && <Notice status="danger">{error}</Notice>}
-      {activeTab === 'peers' && (
-        <PeersPanel
-          clients={clients}
-          visibleClients={visibleClients}
-          remoteSubnets={remoteSubnets}
-          groups={groups}
-          peerQuery={peerQuery}
-          setPeerQuery={setPeerQuery}
-          peerStatus={peerStatus}
-          setPeerStatus={setPeerStatus}
-          expandedPeerID={expandedPeerID}
-          setExpandedPeerID={setExpandedPeerID}
-          busyHost={busyHost}
-          load={load}
-          toggleClient={toggleClient}
-          setClientToRemove={setClientToRemove}
-          onShowLogs={(id) => {
-            setLogFilterClientID(id)
-            setActiveTab('logs')
-          }}
-          onShowVPNActivity={(id) => {
-            setVPNFilterClientID(id)
-            setActiveTab('vpn-activity')
-          }}
-        />
-      )}
-      {activeTab === 'logs' && (
-        <section className="tab-panel">
-          <BootstrapLogsPanel
-            clients={clients}
-            filterClientID={logFilterClientID}
-            onClearFilter={() => setLogFilterClientID('')}
-            onError={setError}
+      <div className="map-workspace">
+        <div className="map-toolbar">
+          <div className="map-heading">
+            <MapIcon name="map" />
+            <h1>{t('map.title')}</h1>
+          </div>
+          <MapSearch nodes={map.nodes} onSelect={(key) => select(key, true)} />
+          <div className="map-tools">
+            <ActionMenu label={t('map.tools')} trigger={t('map.tools')} items={tools} />
+            <ActionMenu
+              label={t('map.add')}
+              trigger={
+                <>
+                  <MapIcon name="plus" />
+                  {t('map.add')}
+                </>
+              }
+              primary
+              items={createItems}
+            />
+          </div>
+        </div>
+        {statusError && (
+          <Notice status="warning">
+            {t('ui.wireguard_status_unavailable_spaced')}
+            {statusError}
+          </Notice>
+        )}
+        {error && <Notice status="danger">{error}</Notice>}
+        <div className="map-body">
+          <TopologyCanvas
+            map={map}
+            ready={configReady}
+            selected={selected?.key}
+            focusedEdge={focusedEdge?.key}
+            expandedDomain={expandedDomain}
+            centerRequest={centerRequest}
+            onSelect={(key) => select(key)}
+            onEdge={(edge) => select(edge.to, false, undefined, edge.key)}
+            onExpand={(node) => {
+              setExpandedDomain((current) => (current === node.entry.id ? '' : node.entry.id))
+              setCenterRequest({ key: node.key })
+            }}
+            onCreate={() => open('create-domain')}
           />
-        </section>
-      )}
-      {activeTab === 'vpn-activity' && (
-        <section className="tab-panel">
-          <VPNActivityPanel
-            clients={clients}
-            filterClientID={vpnFilterClientID}
-            onClearFilter={() => setVPNFilterClientID('')}
-            onError={setError}
-          />
-        </section>
-      )}
-      {activeTab === 'remote' && (
-        <section className="tab-panel">
-          <RemoteSubnetsPanel
-            subnets={remoteSubnets}
-            clients={clients}
-            groups={groups}
-            onChange={setRemoteSubnets}
-            onError={setError}
-          />
-        </section>
-      )}
-      {activeTab === 'groups' && (
-        <section className="tab-panel">
-          <GroupsPanel
-            groups={groups}
-            clients={clients}
-            onChange={setGroups}
-            onClientsReload={loadClients}
-            onAdminConfigReload={loadAdminConfig}
-            onError={setError}
-          />
-        </section>
-      )}
-      {activeTab === 'domains' && (
-        <section className="tab-panel">
-          <DomainsPanel
-            domains={domains}
-            clients={clients}
-            groups={groups}
-            busyDomain={busyDomain}
-            setBusyDomain={setBusyDomain}
-            onChange={setDomains}
-            onRefresh={() => loadAdminConfig().catch((err) => setError(err.message))}
-            onError={setError}
-          />
-        </section>
-      )}
-      {activeTab === 'wiki' && (
-        <section className="tab-panel">
-          <WikiPanel />
-        </section>
-      )}
-      {activeTab === 'manual' && (
-        <section className="tab-panel">
-          <ManualEnrollment
-            domains={domains}
-            onEnroll={(client) => setClients((current) => upsertClient(current, client))}
-            onError={setError}
-          />
-          <SSHClientEnrollment
-            domains={domains}
-            onEnroll={(client) => setClients((current) => upsertClient(current, client))}
-          />
-        </section>
-      )}
+          {(selected || mode) && (
+            <MapInspector
+              key={mode || selected.key}
+              title={selected ? nodeTitle(selected) : t(operationTitles[mode])}
+              node={selected}
+              map={map}
+              focusedEdge={focusedEdge}
+              onClose={() => setPanel(null)}
+              onSelect={select}
+            >
+              {selected?.kind === 'domain' && (
+                <>
+                  <div className="map-context-actions">
+                    <Button onClick={() => open('manual', selected.entry.id)}>
+                      {t('ui.issue_config')}
+                    </Button>
+                    <Button className="ghost" onClick={() => open('ssh', selected.entry.id)}>
+                      {t('ssh.add_client')}
+                    </Button>
+                    <Button className="ghost" onClick={() => select(selected.key, false, 'access')}>
+                      {t('domain.access_edit')}
+                    </Button>
+                  </div>
+                  <DomainsPanel
+                    key={panel.action || 'inspect'}
+                    {...domainProps}
+                    selection={selected.entry}
+                    launch={panel.action}
+                  />
+                </>
+              )}
+              {selected?.kind === 'egress' && (
+                <Button onClick={() => select(nodeKey('domain', selected.entry.id), true, 'edit')}>
+                  {t('ui.edit_domain')}
+                </Button>
+              )}
+              {selected?.kind === 'peer' && (
+                <PeersPanel
+                  selection={selected.entry}
+                  clients={clients}
+                  visibleClients={clients}
+                  remoteSubnets={remoteSubnets}
+                  groups={groups}
+                  busyHost={busyHost}
+                  toggleClient={toggleClient}
+                  setClientToRemove={setClientToRemove}
+                  onShowLogs={(id) => open('logs', id)}
+                  onShowVPNActivity={(id) => open('activity', id)}
+                />
+              )}
+              {selected?.kind === 'remote' && (
+                <RemoteSubnetsPanel {...remoteProps} selection={selected.entry} />
+              )}
+              {selected?.kind === 'group' && (
+                <GroupsPanel {...groupProps} selection={selected.entry} />
+              )}
+              {mode === 'create-domain' && (
+                <DomainsPanel {...domainProps} selection={null} launch="create" />
+              )}
+              {mode === 'create-group' && (
+                <GroupsPanel {...groupProps} selection={null} launch="create" />
+              )}
+              {mode === 'create-remote' && (
+                <RemoteSubnetsPanel {...remoteProps} selection={null} launch="create" />
+              )}
+              {mode === 'logs' && (
+                <BootstrapLogsPanel
+                  clients={clients}
+                  filterClientID={panel.context}
+                  onClearFilter={() => open('logs')}
+                  onError={setError}
+                />
+              )}
+              {mode === 'activity' && (
+                <VPNActivityPanel
+                  clients={clients}
+                  filterClientID={panel.context}
+                  onClearFilter={() => open('activity')}
+                  onError={setError}
+                />
+              )}
+              {mode === 'manual' && (
+                <ManualEnrollment
+                  domains={domains}
+                  onEnroll={enroll}
+                  onError={setError}
+                  initialDomain={panel.context}
+                  openOnMount
+                />
+              )}
+              {mode === 'ssh' && (
+                <SSHClientEnrollment
+                  domains={domains}
+                  onEnroll={enroll}
+                  initialDomain={panel.context}
+                  openOnMount
+                />
+              )}
+              {mode === 'wiki' && <WikiPanel />}
+            </MapInspector>
+          )}
+        </div>
+      </div>
       <ConfirmModal
         open={Boolean(clientToRemove)}
         title={t('ui.remove_peer')}

@@ -14,6 +14,7 @@ export function GroupEditor({
   onToggle,
   onSave,
   onRemove,
+  inline,
 }) {
   const groupIDs = group.group_ids || []
   const clientIDs = group.client_ids || []
@@ -40,6 +41,7 @@ export function GroupEditor({
     <ExpandableRow
       title={group.name}
       expanded={expanded}
+      inline={inline}
       onExpandedChange={onToggle}
       meta={
         <PillList>

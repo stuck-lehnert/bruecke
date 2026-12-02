@@ -2,7 +2,27 @@ import React, { useState } from 'react'
 import { Chip, Disclosure } from '@heroui/react'
 import { tr } from '../i18n.jsx'
 
-export function ExpandableRow({ title, meta, actions, expanded, onExpandedChange, children }) {
+export function ExpandableRow({
+  title,
+  meta,
+  actions,
+  expanded,
+  onExpandedChange,
+  children,
+  inline,
+}) {
+  if (inline) {
+    return (
+      <div className="expandable-row inline-detail">
+        <div className="inline-detail-header">
+          {meta}
+          {actions && <div className="expandable-actions">{actions}</div>}
+        </div>
+        {children}
+      </div>
+    )
+  }
+
   return (
     <Disclosure
       className="expandable-row"

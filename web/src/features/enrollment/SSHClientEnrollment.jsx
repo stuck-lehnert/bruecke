@@ -9,14 +9,19 @@ import { Button, Input, TextArea } from '../../components/forms.jsx'
 import { InfoDisclosure } from '../../components/details.jsx'
 import { Notice } from '../../components/Notice.jsx'
 
-export function SSHClientEnrollment({ domains, onEnroll }) {
+export function SSHClientEnrollment({
+  domains,
+  onEnroll,
+  initialDomain = '',
+  openOnMount = false,
+}) {
   const [hostname, setHostname] = useState('')
-  const [domainID, setDomainID] = useState('')
+  const [domainID, setDomainID] = useState(initialDomain)
   const [publicKey, setPublicKey] = useState('')
   const [result, setResult] = useState(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [modalOpen, setModalOpen] = useState(false)
+  const [modalOpen, setModalOpen] = useState(openOnMount)
 
   useEffect(() => {
     if (!domains.some((domain) => domain.id === domainID)) setDomainID(domains[0]?.id || '')

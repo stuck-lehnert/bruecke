@@ -10,7 +10,16 @@ import { DetailGrid, ExpandableRow, Pill, PillList } from '../../components/deta
 import { ConfirmModal } from '../../components/ConfirmModal.jsx'
 import { RemoteSubnetAccessModal } from './RemoteSubnetAccessModal.jsx'
 
-export function RemoteSubnetsPanel({ subnets, clients, groups, onChange, onError }) {
+export function RemoteSubnetsPanel({
+  subnets,
+  clients,
+  groups,
+  onChange,
+  onError,
+  selection,
+  launch,
+  onCreated,
+}) {
   const [name, setName] = useState('')
   const [subnetText, setSubnetText] = useState('')
   const [configType, setConfigType] = useState('ovpn')
@@ -19,8 +28,8 @@ export function RemoteSubnetsPanel({ subnets, clients, groups, onChange, onError
   const [grantAll, setGrantAll] = useState(false)
   const [busyID, setBusyID] = useState('')
   const [uploading, setUploading] = useState(false)
-  const [createOpen, setCreateOpen] = useState(false)
-  const [editingSubnet, setEditingSubnet] = useState(null)
+  const [createOpen, setCreateOpen] = useState(launch === 'create')
+  const [editingSubnet, setEditingSubnet] = useState(launch === 'access' ? selection : null)
   const [expandedID, setExpandedID] = useState('')
   const [subnetToRemove, setSubnetToRemove] = useState(null)
 
@@ -50,6 +59,7 @@ export function RemoteSubnetsPanel({ subnets, clients, groups, onChange, onError
         }),
       })
       onChange(mergeRemoteSubnets(subnets, created))
+      onCreated?.(created)
       setName('')
       setSubnetText('')
       setConfigText('')
@@ -101,22 +111,27 @@ export function RemoteSubnetsPanel({ subnets, clients, groups, onChange, onError
 
   return (
     <Card className="remote-subnets">
-      <div className="section-title">
-        <div>
-          <h2>{t('ui.remote_subnets')}</h2>
+      {!selection && (
+        <div className="section-title">
+          <div>
+            <h2>{t('ui.remote_subnets')}</h2>
+          </div>
+          <Button onClick={() => setCreateOpen(true)}>{t('ui.add_remote_subnet')}</Button>
         </div>
-        <Button onClick={() => setCreateOpen(true)}>{t('ui.add_remote_subnet')}</Button>
-      </div>
+      )}
       <div className="remote-list accordion-list">
-        {subnets.length === 0 && <p className="empty">{t('ui.no_remote_subnets_configured')}</p>}
-        {subnets.map((subnet) => {
-          const expanded = expandedID === subnet.id
+        {selection === undefined && subnets.length === 0 && (
+          <p className="empty">{t('ui.no_remote_subnets_configured')}</p>
+        )}
+        {(selection === undefined ? subnets : selection ? [selection] : []).map((subnet) => {
+          const expanded = Boolean(selection) || expandedID === subnet.id
           const accessCount = (subnet.group_ids || []).length + (subnet.client_ids || []).length
           return (
             <ExpandableRow
               key={subnet.id}
               title={subnet.name}
               expanded={expanded}
+              inline={Boolean(selection)}
               onExpandedChange={(open) => setExpandedID(open ? subnet.id : '')}
               meta={
                 <PillList>

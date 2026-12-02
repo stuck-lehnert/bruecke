@@ -23,9 +23,9 @@ export function Modal({ title, open, onClose, children }) {
   )
 }
 
-export function Shell({ action, children }) {
+export function Shell({ action, children, canvas = false }) {
   return (
-    <div className="app-frame">
+    <div className={`app-frame${canvas ? ' canvas-frame' : ''}`}>
       <header className="app-header">
         <strong className="brand-name">bruecke</strong>
         <div className="header-action">

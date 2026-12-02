@@ -8,6 +8,7 @@ export function useAdminData() {
   const [domains, setDomains] = useState([])
   const [statusError, setStatusError] = useState('')
   const [error, setError] = useState('')
+  const [configReady, setConfigReady] = useState(false)
 
   const applyClientResponse = (data) => {
     setClients(data.clients || [])
@@ -28,6 +29,7 @@ export function useAdminData() {
     setRemoteSubnets(remoteData.subnets || [])
     setDomains(domainData.domains || [])
     setGroups(groupData.groups || [])
+    setConfigReady(true)
   }
 
   const load = async () => {
@@ -65,6 +67,7 @@ export function useAdminData() {
           setRemoteSubnets(remoteData.subnets || [])
           setDomains(domainData.domains || [])
           setGroups(groupData.groups || [])
+          setConfigReady(true)
         }
       } catch (err) {
         if (!cancelled) setError(err.message)
@@ -128,6 +131,7 @@ export function useAdminData() {
     domains,
     setDomains,
     statusError,
+    configReady,
     error,
     setError,
     load,

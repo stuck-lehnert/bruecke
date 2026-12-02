@@ -14,10 +14,13 @@ export function GroupsPanel({
   onClientsReload,
   onAdminConfigReload,
   onError,
+  selection,
+  launch,
+  onCreated,
 }) {
   const [name, setName] = useState('')
   const [busyID, setBusyID] = useState('')
-  const [createOpen, setCreateOpen] = useState(false)
+  const [createOpen, setCreateOpen] = useState(launch === 'create')
   const [expandedID, setExpandedID] = useState('')
   const [groupToRemove, setGroupToRemove] = useState(null)
 
@@ -31,13 +34,14 @@ export function GroupsPanel({
     setBusyID('new')
     onError('')
     try {
-      await api('/api/admin/groups', {
+      const created = await api('/api/admin/groups', {
         method: 'POST',
         body: JSON.stringify({ name }),
       })
       setName('')
       setCreateOpen(false)
       await reloadGroups()
+      onCreated?.(created)
     } catch (err) {
       onError(err.message)
     } finally {
@@ -82,21 +86,24 @@ export function GroupsPanel({
 
   return (
     <Card className="groups">
-      <div className="section-title">
-        <div>
-          <h2>{t('ui.groups')}</h2>
+      {!selection && (
+        <div className="section-title">
+          <div>
+            <h2>{t('ui.groups')}</h2>
+          </div>
+          <Button onClick={() => setCreateOpen(true)}>{t('ui.create_group')}</Button>
         </div>
-        <Button onClick={() => setCreateOpen(true)}>{t('ui.create_group')}</Button>
-      </div>
+      )}
       <div className="group-list">
-        {groups.map((group) => (
+        {(selection === undefined ? groups : selection ? [selection] : []).map((group) => (
           <GroupEditor
             key={group.id}
             group={group}
             groups={groups}
             clients={clients}
             busy={busyID === group.id}
-            expanded={expandedID === group.id}
+            expanded={Boolean(selection) || expandedID === group.id}
+            inline={Boolean(selection)}
             onToggle={() => setExpandedID(expandedID === group.id ? '' : group.id)}
             onSave={save}
             onRemove={setGroupToRemove}

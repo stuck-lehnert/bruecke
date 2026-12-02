@@ -33,10 +33,13 @@ export function DomainsPanel({
   onChange,
   onRefresh,
   onError,
+  selection,
+  launch,
+  onCreated,
 }) {
-  const [createOpen, setCreateOpen] = useState(false)
-  const [editingDomain, setEditingDomain] = useState(null)
-  const [sharingDomain, setSharingDomain] = useState(null)
+  const [createOpen, setCreateOpen] = useState(launch === 'create')
+  const [editingDomain, setEditingDomain] = useState(launch === 'edit' ? selection : null)
+  const [sharingDomain, setSharingDomain] = useState(launch === 'access' ? selection : null)
   const [renamingDomain, setRenamingDomain] = useState(null)
   const [renameValue, setRenameValue] = useState('')
   const [deletingDomain, setDeletingDomain] = useState(null)
@@ -84,6 +87,7 @@ export function DomainsPanel({
       onChange([...domains, created].sort((a, b) => a.name.localeCompare(b.name)))
       setDraft(createEmptyDraft())
       setCreateOpen(false)
+      onCreated?.(created)
       await onRefresh?.()
     } catch (err) {
       onError(err.message)
@@ -206,25 +210,30 @@ export function DomainsPanel({
 
   return (
     <Card className="domains">
-      <div className="section-title">
-        <div>
-          <h2>{t('ui.domains')}</h2>
+      {selection === undefined && (
+        <div className="section-title">
+          <div>
+            <h2>{t('ui.domains')}</h2>
+          </div>
+          <div className="row-actions">
+            <Button className="ghost" type="button" onClick={downloadStartupScript}>
+              {t('ui.download_gpo_startup_script')}
+            </Button>
+            <Button onClick={() => setCreateOpen(true)}>{t('ui.create_domain')}</Button>
+          </div>
         </div>
-        <div className="row-actions">
-          <Button className="ghost" type="button" onClick={downloadStartupScript}>
-            {t('ui.download_gpo_startup_script')}
-          </Button>
-          <Button onClick={() => setCreateOpen(true)}>{t('ui.create_domain')}</Button>
-        </div>
-      </div>
+      )}
+      {selection === null && (
+        <Button onClick={() => setCreateOpen(true)}>{t('ui.create_domain')}</Button>
+      )}
       <div className="domain-list accordion-list">
-        {domains.length === 0 && (
+        {selection === undefined && domains.length === 0 && (
           <p className="empty">
             {t('ui.no_domains_configured_create_one_before_manual_enrollment')}
           </p>
         )}
-        {domains.map((domain) => {
-          const expanded = expandedID === domain.id
+        {(selection === undefined ? domains : selection ? [selection] : []).map((domain) => {
+          const expanded = Boolean(selection) || expandedID === domain.id
           const localNetworks = domainLocalNetworks(domain)
           const access = domain.access || {}
           const grants =
@@ -236,6 +245,7 @@ export function DomainsPanel({
               key={domain.id}
               title={domain.name}
               expanded={expanded}
+              inline={Boolean(selection)}
               onExpandedChange={(open) => setExpandedID(open ? domain.id : '')}
               meta={
                 <PillList>

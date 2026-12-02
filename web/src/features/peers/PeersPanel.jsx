@@ -24,62 +24,66 @@ export function PeersPanel({
   setClientToRemove,
   onShowLogs,
   onShowVPNActivity,
+  selection,
 }) {
   return (
     <section className="tab-panel">
-      <Card className="toolbar">
-        <div className="toolbar-summary">
-          <strong>{visibleClients.length}</strong>
-          <span>
-            {tr(
-              visibleClients.length === clients.length
-                ? 'computers enrolled'
-                : `of ${clients.length} computers`,
-            )}
-          </span>
-        </div>
-        <div className="toolbar-controls">
-          <label className="search-field">
-            <span className="sr-only">{t('ui.search_peers')}</span>
-            <Input
-              type="search"
-              value={peerQuery}
-              onChange={(event) => setPeerQuery(event.target.value)}
-              placeholder={t('ui.search_peers')}
+      {!selection && (
+        <Card className="toolbar">
+          <div className="toolbar-summary">
+            <strong>{visibleClients.length}</strong>
+            <span>
+              {tr(
+                visibleClients.length === clients.length
+                  ? 'computers enrolled'
+                  : `of ${clients.length} computers`,
+              )}
+            </span>
+          </div>
+          <div className="toolbar-controls">
+            <label className="search-field">
+              <span className="sr-only">{t('ui.search_peers')}</span>
+              <Input
+                type="search"
+                value={peerQuery}
+                onChange={(event) => setPeerQuery(event.target.value)}
+                placeholder={t('ui.search_peers')}
+              />
+            </label>
+            <SelectField
+              className="compact-field"
+              label={t('ui.peer_status')}
+              hideLabel
+              value={peerStatus}
+              onChange={setPeerStatus}
+              options={[
+                { value: 'all', label: t('ui.all_statuses') },
+                { value: 'connected', label: t('ui.connected') },
+                { value: 'offline', label: t('ui.offline') },
+                { value: 'disabled', label: t('ui.disabled') },
+              ]}
             />
-          </label>
-          <SelectField
-            className="compact-field"
-            label={t('ui.peer_status')}
-            hideLabel
-            value={peerStatus}
-            onChange={setPeerStatus}
-            options={[
-              { value: 'all', label: t('ui.all_statuses') },
-              { value: 'connected', label: t('ui.connected') },
-              { value: 'offline', label: t('ui.offline') },
-              { value: 'disabled', label: t('ui.disabled') },
-            ]}
-          />
-          <Button className="ghost" onClick={load}>
-            {t('ui.refresh')}
-          </Button>
-        </div>
-      </Card>
+            <Button className="ghost" onClick={load}>
+              {t('ui.refresh')}
+            </Button>
+          </div>
+        </Card>
+      )}
       <Card className="list accordion-list">
         {clients.length === 0 && <p className="empty">{t('ui.no_computers_enrolled_yet')}</p>}
         {clients.length > 0 && visibleClients.length === 0 && (
           <p className="empty">{t('ui.no_peers_match_these_filters')}</p>
         )}
-        {visibleClients.map((client) => {
+        {(selection ? [selection] : visibleClients).map((client) => {
           const allowedSubnets = clientRemoteSubnets(client, remoteSubnets)
-          const expanded = expandedPeerID === client.id
+          const expanded = Boolean(selection) || expandedPeerID === client.id
           const isSSH = client.type === 'ssh'
           return (
             <ExpandableRow
               key={client.id || client.hostname}
               title={client.hostname}
               expanded={expanded}
+              inline={Boolean(selection)}
               onExpandedChange={(open) => setExpandedPeerID(open ? client.id : '')}
               meta={
                 <PillList>
