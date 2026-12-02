@@ -20,14 +20,14 @@ enroll_client() {
 	curl -fsS -X POST http://server:8080/enroll/finish \
 		-H 'Content-Type: application/json' \
 		--data-binary @/work/enroll-finish.json > /work/client.conf
-	awk -F ' = ' '/PrivateKey/ {print $2; exit}' /work/client.conf > /work/client-wg.key
+	private_key=$(awk -F ' = ' '/PrivateKey/ {print $2; exit}' /work/client.conf)
 	addr_line=$(awk -F ' = ' '/Address/ {print $2; exit}' /work/client.conf)
 	client_v4=$(printf '%s' "$addr_line" | cut -d, -f1 | tr -d ' ')
 	client_v6=$(printf '%s' "$addr_line" | cut -s -d, -f2 | tr -d ' ')
 	server_pub=$(awk -F ' = ' '/PublicKey/ {print $2; exit}' /work/client.conf)
 	peer_allowed=$(awk -F ' = ' '/AllowedIPs/ {print $2; exit}' /work/client.conf | tr -d ' ')
 	ip link add dev wg0 type wireguard
-	wg set wg0 private-key /work/client-wg.key \
+	printf '%s\n' "$private_key" | wg set wg0 private-key /dev/stdin \
 		peer "$server_pub" endpoint server:51820 \
 		allowed-ips "$peer_allowed" persistent-keepalive 1
 	ip address add "$client_v4" dev wg0
