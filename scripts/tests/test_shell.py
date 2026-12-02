@@ -13,6 +13,7 @@ import unittest
 
 SCRIPTS = Path(__file__).resolve().parents[1]
 STUB = Path(__file__).with_name("stub_command.py")
+LEGACY_RELEASE = "0bdef44d2d30c71fb08b2a713692a5fad8e97ae7"
 MOUNTS_FORMAT = ('{{range .Mounts}}{{.Destination}}{{printf "\\t"}}'
                  '{{if eq .Type "volume"}}{{.Name}}{{else}}{{.Source}}{{end}}'
                  '{{printf "\\t%s\\t" .Type}}{{if not .RW}}:ro{{else}}:rw{{end}}{{println}}{{end}}')
@@ -205,12 +206,74 @@ class ShellScriptTests(unittest.TestCase):
                     expected.append("8888:8888/tcp")
                 self.assertEqual(published, expected)
 
-    def relaunch(self):
+    def relaunch(self, directory=SCRIPTS, *, pull=False):
         return subprocess.run(
-            ["bash", str(SCRIPTS / "relaunch")], cwd=self.root,
-            env={**self.environment, "BRUECKE_RUNTIME": "docker", "BRUECKE_RELAUNCH_PULL": "false"},
+            ["bash", str(directory / "relaunch")], cwd=self.root,
+            env={
+                **self.environment,
+                "BRUECKE_RUNTIME": "docker",
+                "BRUECKE_RELAUNCH_PULL": "true" if pull else "false",
+                "BRUECKE_RELAUNCH_SETTLE_SECONDS": "0",
+            },
             text=True, capture_output=True, timeout=10,
         )
+
+    def test_legacy_relaunch_can_pull_then_split_with_the_same_data_mount(self):
+        source = SCRIPTS.parent
+        release = subprocess.run(
+            ["git", "-C", str(source), "cat-file", "-e", f"{LEGACY_RELEASE}^{{commit}}"],
+            capture_output=True, timeout=5,
+        )
+        if release.returncode:
+            self.skipTest("Requires Git history back to the single-container release")
+
+        upstream = self.root / "upstream.git"
+        checkout = self.root / "checkout"
+
+        def git(*args):
+            result = subprocess.run(
+                ["git", *args], cwd=self.root, capture_output=True,
+                text=True, check=True, timeout=15,
+            )
+            return result.stdout.strip()
+
+        git("init", "--quiet", "--bare", upstream)
+        git("-C", upstream, "fetch", "--quiet", source, "HEAD:refs/heads/upgrade")
+        git("clone", "--quiet", "--branch", "upgrade", upstream, checkout)
+        git("-C", checkout, "switch", "--quiet", "-c", "migration", LEGACY_RELEASE)
+        git("-C", checkout, "branch", "--set-upstream-to=origin/upgrade", "migration")
+
+        binds = "{{range .HostConfig.Binds}}{{println .}}{{end}}"
+        image = "{{.Config.Image}}"
+        running = "{{.State.Running}}"
+        data_mount = "/mnt/original-bruecke:/data"
+        self.update_state(relaunch_inspect={binds: data_mount, image: "bruecke:latest", running: "true"})
+
+        # An invocation from the old checkout pulls but still launches one container.
+        result = self.relaunch(checkout / "scripts", pull=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(git("-C", checkout, "rev-parse", "HEAD"), git("-C", source, "rev-parse", "HEAD"))
+        legacy_run, = [call for call in self.state()["calls"] if call[:2] == ["docker", "run"]]
+        self.assertEqual(legacy_run[-1], "bruecke:latest")
+        self.assertIn(data_mount, legacy_run)
+
+        # The stub doesn't mutate inspect results on run. Model the new standalone
+        # container: it has the same mount and no split-role label or management sibling.
+        self.update_state(relaunch_inspect={
+            binds: legacy_run[legacy_run.index("-v") + 1],
+            image: legacy_run[-1],
+            MOUNTS_FORMAT: "/data\t/mnt/original-bruecke\tbind\t:rw",
+        }, relaunch_inspect_by_name={})
+
+        result = self.relaunch(checkout / "scripts")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        calls = self.state()["calls"]
+        _, wireguard, management = [call for call in calls if call[:2] == ["docker", "run"]]
+        self.assertEqual(wireguard[-1], "wireguard")
+        self.assertIn(data_mount, wireguard)
+        self.assertEqual(management[-1], "management")
+        self.assertEqual(management[management.index("--volumes-from") + 1], "bruecke")
+        self.assertFalse(any(call[:2] == ["docker", "rm"] and "-v" in call for call in calls))
 
     def test_relaunch_migrates_all_mounts_including_anonymous_data_volume(self):
         self.update_state(relaunch_inspect={
