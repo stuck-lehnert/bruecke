@@ -1,5 +1,7 @@
 export const nodeKey = (kind, id) => `${kind}:${id}`
 
+export const connectionArrow = { size: 11, shaftOverlap: 2 }
+
 const width = { group: 220, domain: 344, peer: 320, remote: 260, egress: 260 }
 const height = { group: 68, domain: 94, peer: 64, remote: 68, egress: 68 }
 const bridgeLaneCount = 5
@@ -246,17 +248,23 @@ function connectionInputY(node, side, offset) {
   return node.y + node.height / 2 + (side === 'right' ? 18 + offset / 2 : offset)
 }
 
-export function connectionPath(from, to, index, inputOffset = 0) {
+export function connectionPath(from, to, index, { inputOffset = 0, withArrow = false } = {}) {
   const inputSide = connectionInputSide(from, to)
+  const endRight = inputSide === 'right'
+  const direction = endRight ? -1 : 1
+  const tx = to.x + (endRight ? to.width : 0)
   const ty = connectionInputY(to, inputSide, inputOffset)
+  const tip = tx - direction * 6
+  // Retract the line against travel, leaving only a small overlap with the arrow base.
+  const inset = withArrow ? connectionArrow.size - connectionArrow.shaftOverlap : 0
+  const tail = tip - direction * inset
 
   // Keep group-to-network grants in sight by going around the domain cards.
   if (crossesDomainColumn(from, to)) {
     const sx = from.x + from.width
     const sy = from.y + from.height / 2
-    const tx = to.x - 6
     const left = sx + 32 + (index % bridgeLaneCount) * 9
-    const right = tx - 32 - (index % bridgeLaneCount) * 9
+    const right = tip - 32 - (index % bridgeLaneCount) * 9
     const top = bridgeLaneY(index)
     const corner = 12
 
@@ -264,21 +272,18 @@ export function connectionPath(from, to, index, inputOffset = 0) {
       `M ${sx} ${sy} H ${left - corner} Q ${left} ${sy} ${left} ${sy - corner}`,
       `V ${top + corner} Q ${left} ${top} ${left + corner} ${top}`,
       `H ${right - corner} Q ${right} ${top} ${right} ${top + corner}`,
-      `V ${ty - corner} Q ${right} ${ty} ${right + corner} ${ty} H ${tx}`,
+      `V ${ty - corner} Q ${right} ${ty} ${right + corner} ${ty} H ${tail}`,
     ].join(' ')
   }
 
   const sameColumn = sharesColumn(from, to)
   const startRight = !sameColumn && from.x < to.x
-  const endRight = inputSide === 'right'
   const sx = from.x + (startRight ? from.width : 0)
   const sy = from.y + from.height / 2
-  const tx = to.x + (endRight ? to.width : 0)
   const rail = sameColumn
     ? (inDomains(from) ? 0 : from.x) - 30 - (index % 5) * 9
     : (sx + tx) / 2 + ((index % 5) - 2) * 9
-  const tail = tx + (endRight ? 6 : -6)
-  const approach = tail + (endRight ? 12 : -12)
+  const approach = tip - direction * 12
   const turn = Math.min(12, Math.abs(ty - sy) / 2)
   const toward = Math.sign(ty - sy)
 

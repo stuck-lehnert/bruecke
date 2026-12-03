@@ -3,6 +3,7 @@ import test from 'node:test'
 import { changeConnection } from './features/topology/connections.js'
 import {
   buildTopology,
+  connectionArrow,
   connectionInputSide,
   connectionPath,
   fitView,
@@ -273,4 +274,25 @@ test('positions directional paths and preserves the zoom anchor', () => {
   const view = fitView({ left: -100, right: 100, top: 0, bottom: 200 }, 100, 200)
   assert.deepEqual(view, { x: 50, y: 50, scale: 0.5 })
   assert.deepEqual(zoomAt(view, 2, 60, 70), { x: 40, y: 30, scale: 1 })
+})
+
+test('ends each arrow shaft near the marker base without moving its tip', () => {
+  const { visible } = buildTopology(fixture)
+  const home = visible.get('domain:home')
+  const ops = visible.get('group:ops')
+  const lan = visible.get('remote:lan')
+  const inset = connectionArrow.size - connectionArrow.shaftOverlap
+
+  for (const [from, to, tip, direction] of [
+    [home, lan, lan.x - 6, 1],
+    [home, ops, ops.x + ops.width + 6, -1],
+    [ops, lan, lan.x - 6, 1],
+  ]) {
+    const inputOffset = 12
+    const fullPath = connectionPath(from, to, 0, { inputOffset })
+    const shaft = connectionPath(from, to, 0, { inputOffset, withArrow: true })
+
+    assert.ok(fullPath.endsWith(`H ${tip}`))
+    assert.equal(shaft, fullPath.replace(/H \S+$/, `H ${tip - direction * inset}`))
+  }
 })

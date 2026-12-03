@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { t } from '../../i18n.jsx'
 import {
+  connectionArrow,
   connectionInputSide,
   connectionPath,
   fitView,
@@ -9,6 +10,8 @@ import {
   zoomAt,
 } from './topology.js'
 import { changeConnection } from './connections.js'
+
+const { size: arrowSize, shaftOverlap } = connectionArrow
 
 const icons = {
   domain: (
@@ -380,37 +383,50 @@ export function TopologyCanvas({
                   <marker
                     id={`map-arrow-${kind}`}
                     key={kind}
-                    viewBox="0 0 10 10"
-                    refX="10"
-                    refY="5"
-                    markerWidth="11"
-                    markerHeight="11"
+                    viewBox={`0 0 ${arrowSize} ${arrowSize}`}
+                    refX={shaftOverlap}
+                    refY={arrowSize / 2}
+                    markerWidth={arrowSize}
+                    markerHeight={arrowSize}
                     markerUnits="userSpaceOnUse"
                     orient="auto"
                   >
-                    <path className={`map-arrow map-arrow-${kind}`} d="M0 0 10 5 0 10z" />
+                    <path
+                      className={`map-arrow map-arrow-${kind}`}
+                      d={`M 0 0 ${arrowSize} ${arrowSize / 2} 0 ${arrowSize} Z`}
+                    />
                   </marker>
                 ))}
               </defs>
               {map.edges.map((edge, index) => {
-                const { from, to, kind, key, inactive } = edge
+                const { from, to, kind, key, inactive, inputOffset } = edge
                 const start = map.visible.get(from)
                 const end = map.visible.get(to)
                 if (!start || !end) return null
                 const highlighted = focusedEdge
                   ? focusedEdge === key
                   : from === selected || to === selected
-                const d = connectionPath(start, end, index, edge.inputOffset)
+                const d = connectionPath(start, end, index, { inputOffset })
+                const shaft = connectionPath(start, end, index, { inputOffset, withArrow: true })
                 const appearance = inactive ? 'inactive' : kind
 
                 return (
                   <g
                     key={key}
                     className={`map-link ${appearance}${highlighted ? ' is-highlighted' : selected ? ' is-dimmed' : ''}`}
-                    style={{ '--map-link-path': `path('${d}')` }}
                   >
-                    <path d={d} markerEnd={`url(#map-arrow-${appearance})`} />
-                    <path data-grant="" className="map-link-hit" d={d} onClick={() => onEdge(edge)}>
+                    <path
+                      d={shaft}
+                      style={{ '--map-link-path': `path('${shaft}')` }}
+                      markerEnd={`url(#map-arrow-${appearance})`}
+                    />
+                    <path
+                      data-grant=""
+                      className="map-link-hit"
+                      d={d}
+                      style={{ '--map-link-path': `path('${d}')` }}
+                      onClick={() => onEdge(edge)}
+                    >
                       <title>{`${nodeTitle(start)} → ${nodeTitle(end)}`}</title>
                     </path>
                   </g>
