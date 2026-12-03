@@ -132,6 +132,13 @@ func (s *Server) handleAdminRemoteSubnet(w http.ResponseWriter, r *http.Request)
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		// One canvas edge represents a direct grant, including older client-side assignments.
+		if req.Grant != nil && req.Grant.Kind == "peer" && req.Grant.Remove {
+			if err := s.removeLegacyRemoteGrant(req.Grant.ID, id); err != nil {
+				http.Error(w, "client remote subnet update failed", http.StatusInternalServerError)
+				return
+			}
+		}
 		if !s.applyRemoteRuntime(w, r) {
 			return
 		}
@@ -152,6 +159,23 @@ func (s *Server) handleAdminRemoteSubnet(w http.ResponseWriter, r *http.Request)
 	default:
 		methodNotAllowed(w, http.MethodPatch+", "+http.MethodDelete)
 	}
+}
+
+func (s *Server) removeLegacyRemoteGrant(clientID, subnetID string) error {
+	if s.store == nil {
+		return nil
+	}
+
+	client, err := s.store.Client(clientID)
+	if errors.Is(err, ErrClientNotFound) {
+		return nil
+	}
+	if err != nil || !containsID(client.RemoteSubnetIDs, subnetID) {
+		return err
+	}
+
+	_, err = s.store.SetClientRemoteSubnetIDs(client.ID, removeID(client.RemoteSubnetIDs, subnetID))
+	return err
 }
 
 func (s *Server) normalizeAdminAssignments(clientIDs, groupIDs []string) ([]string, []string, error) {

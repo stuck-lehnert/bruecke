@@ -365,6 +365,17 @@
 .map-node-main:hover {
   background: var(--map-hover);
 }
+.map-node:has(.map-node-actions) .map-node-main {
+  padding-right: 47px;
+}
+.map-node-actions {
+  position: absolute;
+  top: 16px;
+  right: 12px;
+}
+.map-node-domain .map-node-actions {
+  top: 13px;
+}
 .map-node-icon,
 .map-inspector-icon,
 .map-empty-icon {
@@ -458,7 +469,8 @@
   pointer-events: none;
 }
 .map-legend,
-.map-zoom {
+.map-zoom,
+.map-edge-actions {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -469,6 +481,30 @@
   box-shadow: var(--map-shadow);
   font-size: 11px;
   color: var(--map-muted);
+}
+.map-edge-actions {
+  flex-basis: 100%;
+  justify-content: space-between;
+  pointer-events: auto;
+}
+.map-edge-actions span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.map-edge-actions button {
+  flex: none;
+  padding: 5px 8px;
+  border: 1px solid var(--map-stroke);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.map-edge-actions button:hover:not(:disabled) {
+  background: var(--map-hover);
+}
+.map-edge-actions kbd {
+  margin-left: 4px;
 }
 .map-legend {
   flex-wrap: wrap;
@@ -611,29 +647,6 @@
   border-radius: 6px;
   background: var(--map-canvas);
 }
-.map-inspector-body .section-title {
-  flex-wrap: wrap;
-}
-.map-inspector-body .inline-detail {
-  border: 0;
-  min-width: 0;
-}
-.inline-detail-header,
-.map-context-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 10px;
-}
-.inline-detail-header .expandable-actions {
-  margin-left: auto;
-  padding-right: 0;
-}
-.map-inspector-body .inline-detail-header .pill-list {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
 .map-relationships {
   margin-top: 16px;
 }
@@ -643,9 +656,9 @@
 .map-relationships li + li {
   margin-top: 4px;
 }
-.map-relationships button {
+.map-connection-summary {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
   width: 100%;
   gap: 9px;
@@ -653,26 +666,15 @@
   border: 1px solid var(--map-stroke);
   border-radius: 8px;
   text-align: left;
-  cursor: pointer;
 }
-.map-relationships button:is(:hover, .is-highlighted) {
+.map-connection-summary.is-highlighted {
   background: var(--map-hover);
   border-color: var(--map-accent);
 }
-.map-relationships button > span {
+.map-connection-summary > span {
   display: grid;
   overflow-wrap: anywhere;
   font-size: 13px;
-}
-.map-connection-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 5px;
-}
-.map-relationships .map-disconnect {
-  display: grid;
-  grid-template-columns: auto;
-  place-items: center;
 }
 .map-relationships small {
   color: var(--map-muted);

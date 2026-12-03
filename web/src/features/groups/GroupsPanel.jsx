@@ -1,15 +1,11 @@
 import React, { useState } from 'react'
-import { Card } from '@heroui/react'
 import { api } from '../../api.js'
 import { t } from '../../i18n.jsx'
 import { Modal } from '../../layout.jsx'
 import { Button, Input } from '../../components/forms.jsx'
 import { ConfirmModal } from '../../components/ConfirmModal.jsx'
-import { GroupEditor } from './GroupEditor.jsx'
 
 export function GroupsPanel({
-  groups,
-  clients,
   onChange,
   onClientsReload,
   onAdminConfigReload,
@@ -17,12 +13,11 @@ export function GroupsPanel({
   selection,
   launch,
   onCreated,
+  onClose,
 }) {
-  const [name, setName] = useState('')
+  const [name, setName] = useState(selection?.name || '')
   const [busyID, setBusyID] = useState('')
-  const [createOpen, setCreateOpen] = useState(launch === 'create')
-  const [expandedID, setExpandedID] = useState('')
-  const [groupToRemove, setGroupToRemove] = useState(null)
+  const groupToRemove = launch === 'delete' ? selection : null
 
   const reloadGroups = async () => {
     const data = await api('/api/admin/groups')
@@ -38,8 +33,6 @@ export function GroupsPanel({
         method: 'POST',
         body: JSON.stringify({ name }),
       })
-      setName('')
-      setCreateOpen(false)
       await reloadGroups()
       onCreated?.(created)
     } catch (err) {
@@ -49,20 +42,17 @@ export function GroupsPanel({
     }
   }
 
-  const save = async (group, patch = {}) => {
-    setBusyID(group.id)
+  const save = async (event) => {
+    event.preventDefault()
+    setBusyID(selection.id)
     onError('')
     try {
-      await api(`/api/admin/groups/${encodeURIComponent(group.id)}`, {
+      await api(`/api/admin/groups/${encodeURIComponent(selection.id)}`, {
         method: 'PATCH',
-        body: JSON.stringify({
-          name: patch.name ?? group.name,
-          client_ids: patch.client_ids ?? group.client_ids ?? [],
-          group_ids: patch.group_ids ?? group.group_ids ?? [],
-        }),
+        body: JSON.stringify({ name }),
       })
       await reloadGroups()
-      await onClientsReload?.()
+      onClose()
     } catch (err) {
       onError(err.message)
     } finally {
@@ -76,7 +66,7 @@ export function GroupsPanel({
     try {
       await api(`/api/admin/groups/${encodeURIComponent(group.id)}`, { method: 'DELETE' })
       await Promise.all([onAdminConfigReload(), onClientsReload?.()])
-      setGroupToRemove(null)
+      onClose()
     } catch (err) {
       onError(err.message)
     } finally {
@@ -85,32 +75,8 @@ export function GroupsPanel({
   }
 
   return (
-    <Card className="groups">
-      {!selection && (
-        <div className="section-title">
-          <div>
-            <h2>{t('ui.groups')}</h2>
-          </div>
-          <Button onClick={() => setCreateOpen(true)}>{t('ui.create_group')}</Button>
-        </div>
-      )}
-      <div className="group-list">
-        {(selection === undefined ? groups : selection ? [selection] : []).map((group) => (
-          <GroupEditor
-            key={group.id}
-            group={group}
-            groups={groups}
-            clients={clients}
-            busy={busyID === group.id}
-            expanded={Boolean(selection) || expandedID === group.id}
-            inline={Boolean(selection)}
-            onToggle={() => setExpandedID(expandedID === group.id ? '' : group.id)}
-            onSave={save}
-            onRemove={setGroupToRemove}
-          />
-        ))}
-      </div>
-      <Modal title={t('ui.create_group')} open={createOpen} onClose={() => setCreateOpen(false)}>
+    <>
+      <Modal title={t('ui.create_group')} open={launch === 'create'} onClose={onClose}>
         <form className="modal-form" onSubmit={create}>
           <Input
             value={name}
@@ -120,7 +86,7 @@ export function GroupsPanel({
             autoFocus
           />
           <div className="modal-actions">
-            <Button type="button" className="ghost" onClick={() => setCreateOpen(false)}>
+            <Button type="button" className="ghost" onClick={onClose}>
               {t('ui.cancel')}
             </Button>
             <Button disabled={busyID === 'new'}>
@@ -129,15 +95,33 @@ export function GroupsPanel({
           </div>
         </form>
       </Modal>
+      {launch === 'edit' && (
+        <Modal open title={t('ui.edit_named', { name: selection.name })} onClose={onClose}>
+          <form className="modal-form" onSubmit={save}>
+            <label>
+              {t('ui.name_spaced')}
+              <Input value={name} onChange={(event) => setName(event.target.value)} required />
+            </label>
+            <div className="modal-actions">
+              <Button type="button" className="ghost" onClick={onClose}>
+                {t('ui.cancel')}
+              </Button>
+              <Button disabled={Boolean(busyID)}>
+                {t(busyID ? 'ui.saving' : 'map.save_changes')}
+              </Button>
+            </div>
+          </form>
+        </Modal>
+      )}
       <ConfirmModal
         open={Boolean(groupToRemove)}
         title={t('ui.delete_group')}
         message={groupToRemove ? `Delete ${groupToRemove.name}? Its clients remain enrolled.` : ''}
         confirmLabel="Delete group"
         busy={busyID === groupToRemove?.id}
-        onClose={() => setGroupToRemove(null)}
+        onClose={onClose}
         onConfirm={() => remove(groupToRemove)}
       />
-    </Card>
+    </>
   )
 }

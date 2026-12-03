@@ -170,7 +170,7 @@ func (s *Server) handleAdminClient(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if req.Enabled != nil || req.OutboundVPNID != nil || req.PreviousOutboundVPNID != nil {
+	if req.Enabled != nil || req.OutboundVPNID != nil || req.PreviousOutboundVPNID != nil || req.RemoteSubnetIDs != nil {
 		s.domainPolicyMu.Lock()
 		defer s.domainPolicyMu.Unlock()
 	}

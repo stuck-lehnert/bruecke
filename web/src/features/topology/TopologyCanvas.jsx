@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { t } from '../../i18n.jsx'
+import { ActionMenu } from '../../components/ActionMenu.jsx'
 import {
   connectionArrow,
   connectionInputSide,
@@ -152,6 +153,10 @@ export function TopologyCanvas({
   focusedEdge,
   onSelect,
   onEdge,
+  onRemoveEdge,
+  onClearSelection,
+  nodeActions = () => [],
+  connectionBusy,
   centerRequest,
   onExpand,
   onCreate,
@@ -167,6 +172,19 @@ export function TopologyCanvas({
   const [connection, setConnection] = useState(null)
   const wireGesture = useRef(null)
   const source = map.visible.get(connection?.from)
+  const activeEdge = map.edges.find(
+    ({ key, from, to }) => key === focusedEdge && map.visible.has(from) && map.visible.has(to),
+  )
+  const removableEdge =
+    activeEdge &&
+    changeConnection(map.nodes.get(activeEdge.from), map.nodes.get(activeEdge.to), true)
+
+  const removeActiveEdge = () => {
+    if (!removableEdge || connectionBusy) return
+
+    viewport.current.focus({ preventScroll: true })
+    onRemoveEdge?.(activeEdge)
+  }
 
   const canConnect = (from, to) => Boolean(changeConnection(from, to))
   const finishConnection = (from, to) => {
@@ -320,6 +338,32 @@ export function TopologyCanvas({
       event.preventDefault()
       return
     }
+    const edgeHasFocus = Boolean(activeEdge) && event.target.dataset?.edgeKey === activeEdge.key
+    const mapHasFocus = event.target === event.currentTarget || edgeHasFocus
+
+    if (
+      event.key === 'Delete' &&
+      mapHasFocus &&
+      !source &&
+      removableEdge &&
+      onRemoveEdge &&
+      !event.repeat &&
+      !event.defaultPrevented &&
+      !event.isComposing &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey
+    ) {
+      event.preventDefault()
+      removeActiveEdge()
+      return
+    }
+    if (event.key === 'Escape' && mapHasFocus && onClearSelection) {
+      viewport.current.focus({ preventScroll: true })
+      onClearSelection()
+      return
+    }
     if (event.target !== event.currentTarget) return
     const offset = {
       ArrowLeft: [72, 0],
@@ -354,6 +398,14 @@ export function TopologyCanvas({
         aria-label={t('map.title')}
         aria-describedby="map-controls-help"
         onKeyDown={keyboard}
+        onClick={(event) => {
+          if (
+            !skipClick.current &&
+            !event.target.closest('button, [data-grant], .map-node, .map-empty')
+          ) {
+            onClearSelection?.()
+          }
+        }}
         onPointerDown={startPan}
         onPointerMove={pan}
         onPointerUp={endPointer}
@@ -377,7 +429,7 @@ export function TopologyCanvas({
             {map.clusters.map(({ key, x, y, width, height }) => (
               <div key={key} className="map-cluster" style={{ left: x, top: y, width, height }} />
             ))}
-            <svg className="map-connections" aria-hidden="true">
+            <svg className="map-connections" aria-label={t('map.connections')}>
               <defs>
                 {['grant', 'inactive', 'egress', 'membership'].map((kind) => (
                   <marker
@@ -417,15 +469,35 @@ export function TopologyCanvas({
                   >
                     <path
                       d={shaft}
+                      aria-hidden="true"
                       style={{ '--map-link-path': `path('${shaft}')` }}
                       markerEnd={`url(#map-arrow-${appearance})`}
                     />
                     <path
                       data-grant=""
+                      data-edge-key={key}
                       className="map-link-hit"
                       d={d}
                       style={{ '--map-link-path': `path('${d}')` }}
-                      onClick={() => onEdge(edge)}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`${nodeTitle(start)} → ${nodeTitle(end)}`}
+                      aria-pressed={focusedEdge === key}
+                      aria-keyshortcuts={
+                        focusedEdge === key && removableEdge ? 'Delete' : undefined
+                      }
+                      onClick={(event) => {
+                        setConnection(null)
+                        event.currentTarget.focus({ preventScroll: true })
+                        onEdge(edge)
+                      }}
+                      onKeyDown={(event) => {
+                        if (event.key !== 'Enter' && event.key !== ' ') return
+
+                        event.preventDefault()
+                        setConnection(null)
+                        onEdge(edge)
+                      }}
                     >
                       <title>{`${nodeTitle(start)} → ${nodeTitle(end)}`}</title>
                     </path>
@@ -455,6 +527,8 @@ export function TopologyCanvas({
                       ? 'connected'
                       : 'offline'
                   : null
+
+              const actions = source ? [] : nodeActions(node)
 
               return (
                 <div
@@ -491,6 +565,14 @@ export function TopologyCanvas({
                       <span className="map-status disabled" title={t('ui.disabled')} />
                     )}
                   </button>
+                  {actions.length > 0 && (
+                    <div className="map-node-actions">
+                      <ActionMenu
+                        label={t('ui.actions_for', { name: nodeTitle(node) })}
+                        items={actions}
+                      />
+                    </div>
+                  )}
                   {output && (
                     <button
                       type="button"
@@ -552,6 +634,21 @@ export function TopologyCanvas({
         )}
       </div>
       <div className="map-bottom">
+        {removableEdge && !source && onRemoveEdge && (
+          <div className="map-edge-actions">
+            <span>
+              {map.nodes.get(activeEdge.from).label} → {map.nodes.get(activeEdge.to).label}
+            </span>
+            <button type="button" disabled={connectionBusy} onClick={removeActiveEdge}>
+              {t(
+                activeEdge.kind === 'membership'
+                  ? 'map.connection_remove_member'
+                  : 'map.connection_remove',
+              )}{' '}
+              <kbd>{t('map.delete_key')}</kbd>
+            </button>
+          </div>
+        )}
         {source && (
           <div className="map-wire-hint" role="status">
             {t('map.connect_hint', { name: nodeTitle(source) })}

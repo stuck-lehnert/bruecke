@@ -45,15 +45,12 @@ export function changeConnection(source, target, remove = false) {
       ? `domain:${source.entry.id}`
       : source.entry.id
   const current = access[field] || []
-
-  if (current.includes(id) === !remove) return null
-  if (
-    !remove &&
+  const legacyGrant =
     target.kind === 'remote' &&
     source.kind === 'peer' &&
     source.entry.remote_subnet_ids?.includes(entry.id)
-  )
-    return null
+
+  if (Boolean(current.includes(id) || legacyGrant) === !remove) return null
 
   const resources = { remote: 'remote-subnets', domain: 'domains', group: 'groups' }
   const kind = field === 'group_ids' ? 'group' : source.kind

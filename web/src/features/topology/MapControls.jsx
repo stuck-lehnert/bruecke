@@ -1,7 +1,6 @@
 import React, { useId, useState } from 'react'
 import { t } from '../../i18n.jsx'
 import { MapIcon, nodeTitle } from './TopologyCanvas.jsx'
-import { changeConnection } from './connections.js'
 import { searchTopology } from './topology.js'
 
 export function MapSearch({ nodes, onSelect }) {
@@ -76,16 +75,7 @@ export function MapSearch({ nodes, onSelect }) {
   )
 }
 
-export function MapInspector({
-  title,
-  node,
-  map,
-  focusedEdge,
-  onClose,
-  onSelect,
-  onDisconnect,
-  children,
-}) {
+export function MapInspector({ title, node, map, focusedEdge, onClose, children }) {
   const id = useId()
   const connections = node
     ? map.edges.filter(({ from, to }) => from === node.key || to === node.key)
@@ -128,11 +118,9 @@ export function MapInspector({
                         : 'map.access_to'
 
                 return (
-                  <li key={edge.key} className="map-connection-row">
-                    <button
-                      type="button"
-                      className={edge.key === focusedEdge?.key ? 'is-highlighted' : ''}
-                      onClick={() => onSelect(other.key, true)}
+                  <li key={edge.key}>
+                    <div
+                      className={`map-connection-summary${edge.key === focusedEdge?.key ? ' is-highlighted' : ''}`}
                     >
                       <MapIcon name={other.kind} />
                       <span>
@@ -142,19 +130,7 @@ export function MapInspector({
                           {edge.inactive ? ` · ${t('ui.disabled')}` : ''}
                         </small>
                       </span>
-                      <MapIcon name="arrow" />
-                    </button>
-                    {changeConnection(map.nodes.get(edge.from), map.nodes.get(edge.to), true) && (
-                      <button
-                        type="button"
-                        className="map-disconnect"
-                        title={t('map.connection_remove')}
-                        aria-label={t('map.connection_remove_named', { name: nodeTitle(other) })}
-                        onClick={() => onDisconnect(edge)}
-                      >
-                        <MapIcon name="close" />
-                      </button>
-                    )}
+                    </div>
                   </li>
                 )
               })}

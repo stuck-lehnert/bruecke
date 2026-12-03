@@ -101,7 +101,10 @@ export function buildTopology(
   const place = (node, x, y) => visible.set(node.key, { ...node, x, y })
   const clusters = []
 
-  const groupNodes = byKind('group').filter(({ entry, key }) => !entry.built_in || linked.has(key))
+  const groupNodes = byKind('group').filter(
+    ({ entry, key }) =>
+      !entry.built_in || linked.has(key) || (entry.id === 'all' && remoteSubnets.length > 0),
+  )
   const groupX = -336
   groupNodes.forEach((node, i) => place(node, groupX, 64 + i * (node.height + 20)))
 

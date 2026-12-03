@@ -1,13 +1,77 @@
 package bruecke
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestRemoveDirectRemoteGrantAlsoRemovesLegacyAssignment(t *testing.T) {
+	for _, hasSubnetGrant := range []bool{false, true} {
+		name := "legacy only"
+		if hasSubnetGrant {
+			name = "legacy and subnet grant"
+		}
+
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			network, serverIP, ipv6Net, ipv6IP := testPools()
+			store, err := OpenStore(filepath.Join(dir, "clients.json"), network, serverIP, ipv6Net, ipv6IP)
+			if err != nil {
+				t.Fatal(err)
+			}
+			remote, err := OpenRemoteSubnetStore(filepath.Join(dir, "remote-subnets.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			client, err := store.Rotate(context.Background(), testEnrollment("pc1", "pub1"), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var directGrants []string
+			if hasSubnetGrant {
+				directGrants = []string{client.ID}
+			}
+			subnet, err := remote.Add("Site", "ovpn", "site.ovpn", "client\nremote vpn 1194", []string{"10.20.0.0/24"}, directGrants, nil, time.Unix(1, 0))
+			if err != nil {
+				t.Fatal(err)
+			}
+			other, err := remote.Add("Other", "ovpn", "other.ovpn", "client\nremote vpn 1194", []string{"10.30.0.0/24"}, nil, nil, time.Unix(2, 0))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.SetClientRemoteSubnetIDs(client.ID, []string{subnet.ID, other.ID}); err != nil {
+				t.Fatal(err)
+			}
+
+			s := Server{store: store, remote: remote}
+			body := `{"grant":{"kind":"peer","id":"` + client.ID + `","remove":true}}`
+			req := httptest.NewRequest(http.MethodPatch, "/api/admin/remote-subnets/"+subnet.ID, strings.NewReader(body))
+			response := httptest.NewRecorder()
+			s.handleAdminRemoteSubnet(response, req)
+			if response.Code != http.StatusOK {
+				t.Fatalf("remove grant: status=%d body=%s", response.Code, response.Body)
+			}
+
+			client, err = store.Client(client.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, spec := range remote.Specs() {
+				if want := spec.ID == other.ID; remoteSubnetAllowedForClient(spec, client) != want {
+					t.Errorf("unexpected access to %q: want allowed=%t", spec.Name, want)
+				}
+			}
+		})
+	}
+}
 
 func TestRemoteSubnetStoreAllowedCIDRs(t *testing.T) {
 	store, err := OpenRemoteSubnetStore(filepath.Join(t.TempDir(), "remote-subnets.json"))

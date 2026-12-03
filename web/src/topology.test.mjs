@@ -75,6 +75,31 @@ test('models directional grants and VPN exits, not implicit cross-domain routes'
   )
 })
 
+test('allows removing a legacy-only direct remote grant through its edge', () => {
+  const remoteSubnets = fixture.remoteSubnets.map((subnet) => ({ ...subnet, client_ids: [] }))
+  const { nodes, edges } = buildTopology({ ...fixture, remoteSubnets })
+  const router = nodes.get('peer:router')
+  const lan = nodes.get('remote:lan')
+
+  assert.ok(edges.some(({ from, to }) => from === router.key && to === lan.key))
+  assert.equal(changeConnection(router, lan), null)
+  assert.deepEqual(changeConnection(router, lan, true), {
+    path: '/api/admin/remote-subnets/lan',
+    body: { grant: { kind: 'peer', id: 'router', remove: true } },
+  })
+})
+
+test('allows a new remote grant from the built-in all-devices group', () => {
+  const { visible } = buildTopology(fixture)
+  const all = visible.get('group:all')
+  const lan = visible.get('remote:lan')
+
+  assert.deepEqual(changeConnection(all, lan), {
+    path: '/api/admin/remote-subnets/lan',
+    body: { grant: { kind: 'group', id: 'all', remove: false } },
+  })
+})
+
 test('creates and removes directed connections without rewriting unrelated grants', () => {
   const { nodes } = buildTopology(fixture)
   const home = nodes.get('domain:home')

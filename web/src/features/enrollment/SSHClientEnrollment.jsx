@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react'
-import { Card } from '@heroui/react'
 import { api } from '../../api.js'
 import { t } from '../../i18n.jsx'
 import { isSupportedSshPublicKey } from '../../helpers.js'
@@ -9,19 +8,13 @@ import { Button, Input, TextArea } from '../../components/forms.jsx'
 import { InfoDisclosure } from '../../components/details.jsx'
 import { Notice } from '../../components/Notice.jsx'
 
-export function SSHClientEnrollment({
-  domains,
-  onEnroll,
-  initialDomain = '',
-  openOnMount = false,
-}) {
+export function SSHClientEnrollment({ domains, onEnroll, initialDomain = '', onClose }) {
   const [hostname, setHostname] = useState('')
   const [domainID, setDomainID] = useState(initialDomain)
   const [publicKey, setPublicKey] = useState('')
   const [result, setResult] = useState(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [modalOpen, setModalOpen] = useState(openOnMount)
 
   useEffect(() => {
     if (!domains.some((domain) => domain.id === domainID)) setDomainID(domains[0]?.id || '')
@@ -51,9 +44,6 @@ export function SSHClientEnrollment({
       })
       setResult(client)
       onEnroll(client)
-      setHostname('')
-      setPublicKey('')
-      setModalOpen(false)
     } catch (err) {
       setError(err.status === 409 ? t('ssh.duplicate_client') : err.message)
     } finally {
@@ -64,22 +54,8 @@ export function SSHClientEnrollment({
   const sshUsername = result?.hostname || '<client-hostname>'
 
   return (
-    <Card className="ssh-enrollment">
-      <div className="section-title">
-        <div>
-          <h2>{t('ssh.enrollment_title')}</h2>
-          <p>{t('ssh.enrollment_description')}</p>
-        </div>
-        <Button
-          disabled={domains.length === 0}
-          onClick={() => {
-            setError('')
-            setModalOpen(true)
-          }}
-        >
-          {t('ssh.add_client')}
-        </Button>
-      </div>
+    <Modal title={t('ssh.add_client')} open onClose={() => !busy && onClose()}>
+      <p className="muted">{t('ssh.enrollment_description')}</p>
       {domains.length === 0 && (
         <Notice status="warning">
           {t('ui.no_domains_configured_create_one_before_manual_enrollment')}
@@ -96,7 +72,11 @@ export function SSHClientEnrollment({
         </Notice>
       )}
       <p className="muted">{t('ssh.access_scope')}</p>
-      <InfoDisclosure title={t('ssh.usage_title')} defaultExpanded>
+      <InfoDisclosure
+        title={t('ssh.usage_title')}
+        defaultExpanded={Boolean(result)}
+        key={Boolean(result)}
+      >
         <div className="disclosure-body">
           <p className="muted">{t('ssh.usage_description')}</p>
           <pre className="command-block">
@@ -120,13 +100,7 @@ export function SSHClientEnrollment({
           </pre>
         </div>
       </InfoDisclosure>
-      <Modal
-        title={t('ssh.add_client')}
-        open={modalOpen}
-        onClose={() => {
-          if (!busy) setModalOpen(false)
-        }}
-      >
+      {!result && (
         <form className="modal-form" onSubmit={enroll} aria-busy={busy}>
           {error && <Notice status="danger">{error}</Notice>}
           <label htmlFor="ssh-client-hostname">
@@ -175,12 +149,7 @@ export function SSHClientEnrollment({
           </p>
           <p className="muted">{t('ssh.duplicate_notice')}</p>
           <div className="modal-actions">
-            <Button
-              type="button"
-              className="ghost"
-              disabled={busy}
-              onClick={() => setModalOpen(false)}
-            >
+            <Button type="button" className="ghost" disabled={busy} onClick={onClose}>
               {t('ui.cancel')}
             </Button>
             <Button disabled={busy || !hostname.trim() || !domainID || !publicKey.trim()}>
@@ -188,7 +157,7 @@ export function SSHClientEnrollment({
             </Button>
           </div>
         </form>
-      </Modal>
-    </Card>
+      )}
+    </Modal>
   )
 }

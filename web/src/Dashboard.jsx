@@ -1,10 +1,9 @@
 import React, { useMemo, useState } from 'react'
-import { PeersPanel } from './features/peers/PeersPanel.jsx'
 import { api } from './api.js'
 import { useAdminData } from './hooks/useAdminData.js'
 import { t } from './i18n.jsx'
 import { clientLabel, upsertClient } from './helpers.js'
-import { Shell } from './layout.jsx'
+import { Modal, Shell } from './layout.jsx'
 import { Button } from './components/forms.jsx'
 import { Notice } from './components/Notice.jsx'
 import { ActionMenu } from './components/ActionMenu.jsx'
@@ -22,18 +21,13 @@ import { MapInspector, MapSearch } from './features/topology/MapControls.jsx'
 import { buildTopology, nodeKey } from './features/topology/topology.js'
 import { changeConnection } from './features/topology/connections.js'
 import { OutboundVPNPanel } from './features/topology/OutboundVPNPanel.jsx'
+import { NodeDetails } from './features/topology/NodeDetails.jsx'
 import './features/topology/topology.css'
 
 const operationTitles = {
   logs: 'ui.bootstrap_logs',
   activity: 'ui.vpn_activity',
   wiki: 'ui.wiki',
-  manual: 'ui.manual_enrollment',
-  ssh: 'ssh.enrollment_title',
-  'create-domain': 'ui.create_domain',
-  'create-group': 'ui.create_group',
-  'create-remote': 'ui.add_remote_subnet',
-  'create-egress': 'map.vpn_create',
 }
 
 export function Dashboard({ onLogout }) {
@@ -59,6 +53,7 @@ export function Dashboard({ onLogout }) {
   const [busyHost, setBusyHost] = useState('')
   const [busyDomain, setBusyDomain] = useState('')
   const [panel, setPanel] = useState(null)
+  const [operation, setOperation] = useState(null)
   const [expandedDomains, setExpandedDomains] = useState(() => new Set())
   const [centerRequest, setCenterRequest] = useState(null)
   const [clientToRemove, setClientToRemove] = useState(null)
@@ -71,7 +66,8 @@ export function Dashboard({ onLogout }) {
   )
   const selected = map.nodes.get(panel?.key)
   const focusedEdge = panel?.edge && map.edges.find((edge) => edge.key === panel.edge)
-  const mode = panel?.mode
+  const mode = operation?.mode
+  const actionNode = map.nodes.get(operation?.context)
 
   const expandDomain = (id) => setExpandedDomains((current) => new Set(current).add(id))
   const toggleDomain = (id) => {
@@ -82,58 +78,89 @@ export function Dashboard({ onLogout }) {
     })
   }
 
-  const select = (key, center = false, action, edge) => {
+  const select = (key, center = false, edge) => {
     const node = map.nodes.get(key)
     if (node?.kind === 'peer' && !map.visible.has(key)) expandDomain(node.entry.domain_id)
-    setPanel({ key, action, edge })
+    setPanel({ key, edge })
     setCenterRequest({ key, revealOnly: !center })
   }
 
-  const open = (nextMode, context = '') => setPanel({ mode: nextMode, context })
-  const chooseCreated = (kind) => (entry) => select(nodeKey(kind, entry.id), true)
+  const open = (mode, context = '') => {
+    setError('')
+    setOperation({ mode, context })
+  }
+  const closeOperation = () => setOperation(null)
+  const chooseCreated = (kind) => (entry) => {
+    closeOperation()
+    select(nodeKey(kind, entry.id), true)
+  }
 
   const saveVPN = (vpn) => {
     setOutboundVPNs((current) => [...current.filter((item) => item.id !== vpn.id), vpn])
     if (mode === 'create-egress') chooseCreated('egress')(vpn)
+    else closeOperation()
+  }
+
+  const vpnInUse = (id) => [...domains, ...clients].some((entry) => entry.outbound_vpn_id === id)
+
+  const removeVPN = async (vpn) => {
+    setBusyHost(vpn.id)
+    setError('')
+
+    try {
+      await api(`/api/admin/outbound-vpns/${encodeURIComponent(vpn.id)}`, { method: 'DELETE' })
+      setOutboundVPNs((current) => current.filter((entry) => entry.id !== vpn.id))
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusyHost('')
+      closeOperation()
+    }
   }
 
   const connectionSource = map.nodes.get(connection?.from)
   const connectionTarget = map.nodes.get(connection?.to)
-  let connectionAction = connection?.remove ? 'remove' : 'create'
+  let connectionAction = 'create'
   if (connectionTarget?.kind === 'group') {
-    connectionAction = connection?.remove ? 'remove_member' : 'add_member'
-  } else if (
-    !connection?.remove &&
-    connectionTarget?.kind === 'egress' &&
-    connectionSource?.entry.outbound_vpn_id
-  ) {
+    connectionAction = 'add_member'
+  } else if (connectionTarget?.kind === 'egress' && connectionSource?.entry.outbound_vpn_id) {
     connectionAction = 'replace'
   }
 
-  const saveConnection = async () => {
-    if (!connection || connectionBusy) return
+  const saveConnection = async (edge, remove = false) => {
+    if (!edge || connectionBusy) return
 
-    const change = changeConnection(connectionSource, connectionTarget, connection.remove)
-    if (!change) {
-      setConnection(null)
-      return
-    }
+    const source = map.nodes.get(edge.from)
+    const target = map.nodes.get(edge.to)
+    const change = changeConnection(source, target, remove)
+    if (!change) return
 
     setConnectionBusy(true)
     setError('')
     try {
       const updated = await api(change.path, { method: 'PATCH', body: JSON.stringify(change.body) })
       const update = (current) => current.map((item) => (item.id === updated.id ? updated : item))
-      if (connectionTarget.kind === 'remote') setRemoteSubnets(update)
-      else if (connectionTarget.kind === 'group') setGroups(update)
-      else if (connectionTarget.kind === 'egress' && connectionSource.kind === 'peer')
-        setClients(update)
+      if (target.kind === 'remote') {
+        setRemoteSubnets(update)
+        if (
+          remove &&
+          source.kind === 'peer' &&
+          source.entry.remote_subnet_ids?.includes(updated.id)
+        ) {
+          await loadClients()
+        }
+      } else if (target.kind === 'group') setGroups(update)
+      else if (target.kind === 'egress' && source.kind === 'peer') setClients(update)
       else setDomains(update)
+
+      if (remove) {
+        setPanel((current) => (current?.edge === edge.key ? { key: current.key } : current))
+      }
     } catch (err) {
       setError(err.message)
-      await loadAdminConfig().catch(() => {})
+      await Promise.allSettled([loadAdminConfig(), loadClients()])
     } finally {
-      setConnection(null)
+      if (!remove) setConnection(null)
       setConnectionBusy(false)
     }
   }
@@ -183,30 +210,109 @@ export function Dashboard({ onLogout }) {
   const domainProps = {
     domains,
     clients,
-    groups,
     busyDomain,
     setBusyDomain,
     onChange: setDomains,
     onRefresh: () => loadAdminConfig().catch((err) => setError(err.message)),
     onError: setError,
     onCreated: chooseCreated('domain'),
+    onClose: closeOperation,
   }
   const groupProps = {
-    groups,
-    clients,
     onChange: setGroups,
     onClientsReload: loadClients,
     onAdminConfigReload: loadAdminConfig,
     onError: setError,
     onCreated: chooseCreated('group'),
+    onClose: closeOperation,
   }
   const remoteProps = {
     subnets: remoteSubnets,
-    clients,
-    groups,
     onChange: setRemoteSubnets,
     onError: setError,
     onCreated: chooseCreated('remote'),
+    onClose: closeOperation,
+  }
+
+  const toggleRemote = async (entry) => {
+    setBusyHost(entry.id)
+    setError('')
+    try {
+      const updated = await api(`/api/admin/remote-subnets/${encodeURIComponent(entry.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ enabled: !entry.enabled }),
+      })
+      setRemoteSubnets((current) =>
+        current.map((item) => (item.id === updated.id ? updated : item)),
+      )
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusyHost('')
+    }
+  }
+
+  const nodeActions = ({ key, kind, entry }) => {
+    const disabled = Boolean(busyHost || connectionBusy)
+    const command = (label, onAction, danger = false) => ({
+      label: t(label),
+      onAction,
+      disabled,
+      danger,
+    })
+    const launch = (label, mode, danger) => command(label, () => open(mode, key), danger)
+
+    switch (kind) {
+      case 'peer': {
+        const toggle =
+          entry.type === 'ssh'
+            ? entry.enabled
+              ? 'ssh.disable_access'
+              : 'ssh.enable_access'
+            : entry.enabled
+              ? 'ui.disable_vpn'
+              : 'ui.enable_vpn'
+
+        return [
+          command(toggle, () => toggleClient(entry)),
+          command('ui.bootstrap_logs', () => open('logs', entry.id)),
+          command('ui.vpn_activity', () => open('activity', entry.id)),
+          command('ui.remove_peer', () => setClientToRemove(entry), true),
+        ]
+      }
+      case 'domain':
+        return [
+          launch('ui.edit_domain', 'edit-domain'),
+          command('ui.issue_config', () => open('manual', entry.id)),
+          command('ssh.add_client', () => open('ssh', entry.id)),
+          launch('ui.delete_domain', 'delete-domain', true),
+        ]
+      case 'remote':
+        return [
+          launch('map.edit_remote', 'edit-remote'),
+          command(entry.enabled ? 'map.disable_remote' : 'map.enable_remote', () =>
+            toggleRemote(entry),
+          ),
+          launch('ui.delete_remote_subnet', 'delete-remote', true),
+        ]
+      case 'egress':
+        return [
+          launch('map.vpn_edit', 'edit-egress'),
+          {
+            ...launch('map.vpn_delete', 'delete-egress', true),
+            disabled: disabled || vpnInUse(entry.id),
+          },
+        ]
+      case 'group':
+        return entry.built_in
+          ? []
+          : [
+              launch('map.edit_group', 'edit-group'),
+              launch('ui.delete_group', 'delete-group', true),
+            ]
+      default:
+        return []
+    }
   }
 
   const tools = [
@@ -276,124 +382,117 @@ export function Dashboard({ onLogout }) {
             focusedEdge={focusedEdge?.key}
             centerRequest={centerRequest}
             onSelect={(key) => select(key)}
-            onEdge={(edge) => select(edge.to, false, undefined, edge.key)}
+            onEdge={(edge) => setPanel({ key: edge.to, edge: edge.key })}
+            onRemoveEdge={(edge) => saveConnection(edge, true)}
+            onClearSelection={() => setPanel(null)}
+            connectionBusy={connectionBusy}
+            nodeActions={nodeActions}
             onExpand={toggleDomain}
             onCreate={() => open('create-domain')}
             onConnect={(from, to) => setConnection({ from, to })}
           />
-          {(selected || mode) && (
+          {selected && (
             <MapInspector
-              key={mode || selected.key}
-              title={selected ? nodeTitle(selected) : t(operationTitles[mode])}
+              key={selected.key}
+              title={nodeTitle(selected)}
               node={selected}
               map={map}
               focusedEdge={focusedEdge}
               onClose={() => setPanel(null)}
-              onSelect={select}
-              onDisconnect={(edge) => setConnection({ ...edge, remove: true })}
             >
-              {selected?.kind === 'domain' && (
-                <>
-                  <div className="map-context-actions">
-                    <Button onClick={() => open('manual', selected.entry.id)}>
-                      {t('ui.issue_config')}
-                    </Button>
-                    <Button className="ghost" onClick={() => open('ssh', selected.entry.id)}>
-                      {t('ssh.add_client')}
-                    </Button>
-                    <Button className="ghost" onClick={() => select(selected.key, false, 'access')}>
-                      {t('domain.access_edit')}
-                    </Button>
-                  </div>
-                  <DomainsPanel
-                    key={panel.action || 'inspect'}
-                    {...domainProps}
-                    selection={selected.entry}
-                    launch={panel.action}
-                  />
-                </>
-              )}
-              {selected?.kind === 'egress' && (
-                <OutboundVPNPanel
-                  vpn={selected.entry}
-                  inUse={[...domains, ...clients].some(
-                    (entry) => entry.outbound_vpn_id === selected.entry.id,
-                  )}
-                  onSave={saveVPN}
-                  onDelete={(id) => {
-                    setOutboundVPNs((current) => current.filter((vpn) => vpn.id !== id))
-                    setPanel(null)
-                  }}
-                />
-              )}
-              {mode === 'create-egress' && <OutboundVPNPanel onSave={saveVPN} />}
-              {selected?.kind === 'peer' && (
-                <PeersPanel
-                  selection={selected.entry}
-                  clients={clients}
-                  visibleClients={clients}
-                  remoteSubnets={remoteSubnets}
-                  groups={groups}
-                  busyHost={busyHost}
-                  toggleClient={toggleClient}
-                  setClientToRemove={setClientToRemove}
-                  onShowLogs={(id) => open('logs', id)}
-                  onShowVPNActivity={(id) => open('activity', id)}
-                />
-              )}
-              {selected?.kind === 'remote' && (
-                <RemoteSubnetsPanel {...remoteProps} selection={selected.entry} />
-              )}
-              {selected?.kind === 'group' && (
-                <GroupsPanel {...groupProps} selection={selected.entry} />
-              )}
-              {mode === 'create-domain' && (
-                <DomainsPanel {...domainProps} selection={null} launch="create" />
-              )}
-              {mode === 'create-group' && (
-                <GroupsPanel {...groupProps} selection={null} launch="create" />
-              )}
-              {mode === 'create-remote' && (
-                <RemoteSubnetsPanel {...remoteProps} selection={null} launch="create" />
-              )}
-              {mode === 'logs' && (
-                <BootstrapLogsPanel
-                  clients={clients}
-                  filterClientID={panel.context}
-                  onClearFilter={() => open('logs')}
-                  onError={setError}
-                />
-              )}
-              {mode === 'activity' && (
-                <VPNActivityPanel
-                  clients={clients}
-                  filterClientID={panel.context}
-                  onClearFilter={() => open('activity')}
-                  onError={setError}
-                />
-              )}
-              {mode === 'manual' && (
-                <ManualEnrollment
-                  domains={domains}
-                  onEnroll={enroll}
-                  onError={setError}
-                  initialDomain={panel.context}
-                  openOnMount
-                />
-              )}
-              {mode === 'ssh' && (
-                <SSHClientEnrollment
-                  domains={domains}
-                  onEnroll={enroll}
-                  initialDomain={panel.context}
-                  openOnMount
-                />
-              )}
-              {mode === 'wiki' && <WikiPanel />}
+              <NodeDetails
+                node={selected}
+                clients={clients}
+                remoteSubnets={remoteSubnets}
+                groups={groups}
+              />
             </MapInspector>
           )}
         </div>
       </div>
+      {(mode === 'create-domain' ||
+        (mode?.endsWith('-domain') && actionNode?.kind === 'domain')) && (
+        <DomainsPanel
+          key={mode}
+          {...domainProps}
+          selection={actionNode?.entry}
+          launch={mode.split('-')[0]}
+        />
+      )}
+      {(mode === 'create-group' || (mode?.endsWith('-group') && actionNode?.kind === 'group')) && (
+        <GroupsPanel
+          key={mode}
+          {...groupProps}
+          selection={actionNode?.entry}
+          launch={mode.split('-')[0]}
+        />
+      )}
+      {(mode === 'create-remote' ||
+        (mode?.endsWith('-remote') && actionNode?.kind === 'remote')) && (
+        <RemoteSubnetsPanel
+          key={mode}
+          {...remoteProps}
+          selection={actionNode?.entry}
+          launch={mode.split('-')[0]}
+        />
+      )}
+      {(mode === 'create-egress' || (mode === 'edit-egress' && actionNode?.kind === 'egress')) && (
+        <Modal
+          open
+          title={t(mode === 'create-egress' ? 'map.vpn_create' : 'map.vpn_edit')}
+          onClose={closeOperation}
+        >
+          <OutboundVPNPanel vpn={actionNode?.entry} onSave={saveVPN} />
+        </Modal>
+      )}
+      {mode === 'delete-egress' && actionNode?.kind === 'egress' && (
+        <ConfirmModal
+          open
+          title={t('map.vpn_delete')}
+          message={t('map.vpn_delete_confirm', { name: actionNode.label })}
+          confirmLabel={t('ui.remove')}
+          busy={busyHost === actionNode.entry.id}
+          onClose={() => busyHost !== actionNode.entry.id && closeOperation()}
+          onConfirm={() => removeVPN(actionNode.entry)}
+        />
+      )}
+      {operationTitles[mode] && (
+        <Modal key={mode} open title={t(operationTitles[mode])} onClose={closeOperation}>
+          {mode === 'logs' && (
+            <BootstrapLogsPanel
+              clients={clients}
+              filterClientID={operation.context}
+              onClearFilter={() => open('logs')}
+              onError={setError}
+            />
+          )}
+          {mode === 'activity' && (
+            <VPNActivityPanel
+              clients={clients}
+              filterClientID={operation.context}
+              onClearFilter={() => open('activity')}
+              onError={setError}
+            />
+          )}
+          {mode === 'wiki' && <WikiPanel />}
+        </Modal>
+      )}
+      {mode === 'manual' && (
+        <ManualEnrollment
+          domains={domains}
+          onEnroll={enroll}
+          initialDomain={operation.context}
+          onClose={closeOperation}
+        />
+      )}
+      {mode === 'ssh' && (
+        <SSHClientEnrollment
+          domains={domains}
+          onEnroll={enroll}
+          initialDomain={operation.context}
+          onClose={closeOperation}
+        />
+      )}
       <ConfirmModal
         open={Boolean(connectionSource && connectionTarget)}
         title={t(`map.connection_${connectionAction}`)}
@@ -404,7 +503,7 @@ export function Dashboard({ onLogout }) {
         confirmLabel={t(`map.connection_${connectionAction}`)}
         busy={connectionBusy}
         onClose={() => !connectionBusy && setConnection(null)}
-        onConfirm={saveConnection}
+        onConfirm={() => saveConnection(connection)}
       />
       <ConfirmModal
         open={Boolean(clientToRemove)}
