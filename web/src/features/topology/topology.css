@@ -362,6 +362,10 @@
   border-radius: 11px;
   cursor: pointer;
 }
+.map-node-main:has(~ .map-node-footer) {
+  border-bottom-right-radius: 0;
+  border-bottom-left-radius: 0;
+}
 .map-node-main:hover {
   background: var(--map-hover);
 }
