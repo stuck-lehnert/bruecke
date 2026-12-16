@@ -353,7 +353,12 @@ export function Dashboard({ onLogout }) {
           </div>
           <MapSearch nodes={map.nodes} onSelect={(key) => select(key, true)} />
           <div className="map-tools">
-            <ActionMenu label={t('map.tools')} trigger={t('map.tools')} items={tools} />
+            <ActionMenu
+              label={t('map.tools')}
+              trigger={t('map.tools')}
+              items={tools}
+              popoverClassName="map-menu-popover"
+            />
             <ActionMenu
               label={t('map.add')}
               trigger={
@@ -364,6 +369,7 @@ export function Dashboard({ onLogout }) {
               }
               primary
               items={createItems}
+              popoverClassName="map-menu-popover"
             />
           </div>
         </div>

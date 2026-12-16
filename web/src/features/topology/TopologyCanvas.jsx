@@ -570,6 +570,7 @@ export function TopologyCanvas({
                       <ActionMenu
                         label={t('ui.actions_for', { name: nodeTitle(node) })}
                         items={actions}
+                        popoverClassName="map-menu-popover"
                       />
                     </div>
                   )}

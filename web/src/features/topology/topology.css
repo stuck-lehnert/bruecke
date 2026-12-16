@@ -29,7 +29,6 @@
   --map-grid: light-dark(#c6ced7, #424951);
   --map-hover: color-mix(in srgb, var(--map-accent) 9%, var(--surface));
   --map-stroke: color-mix(in srgb, var(--map-muted) 24%, transparent);
-  --map-shadow: 0 2px 6px #0000000c, 0 12px 26px #00000012;
   height: 100%;
   display: grid;
   grid-template-rows: auto auto auto minmax(0, 1fr);
@@ -105,7 +104,10 @@
   border-radius: 10px;
   border: 1px solid var(--map-stroke);
   background: var(--surface);
-  box-shadow: var(--map-shadow);
+}
+.map-menu-popover {
+  border: 1px solid var(--border);
+  box-shadow: none;
 }
 .map-search-results li {
   display: flex;
@@ -278,7 +280,6 @@
   background: var(--surface);
   border: 1px solid var(--map-stroke);
   border-radius: 12px;
-  box-shadow: var(--map-shadow);
 }
 .map-node.is-connectable {
   border-color: var(--map-accent);
@@ -345,7 +346,6 @@
 }
 .map-node.is-muted:not(:focus-within, :hover) {
   background: color-mix(in srgb, var(--map-canvas) 52%, var(--surface));
-  box-shadow: none;
 }
 .map-node.is-muted:not(:focus-within, :hover) .map-node-icon {
   color: var(--map-muted);
@@ -442,7 +442,7 @@
 .map-status.connected {
   color: var(--map-online);
   background: currentColor;
-  box-shadow: 0 0 0 2px var(--map-online-ring);
+  outline: 2px solid var(--map-online-ring);
 }
 .map-status.disabled::after {
   content: '';
@@ -482,7 +482,6 @@
   background: var(--surface);
   border: 1px solid var(--map-stroke);
   border-radius: 8px;
-  box-shadow: var(--map-shadow);
   font-size: 11px;
   color: var(--map-muted);
 }
@@ -565,7 +564,6 @@
   border-radius: 14px;
   text-align: center;
   background: var(--surface);
-  box-shadow: var(--map-shadow);
   cursor: default;
 }
 .map-empty-icon {

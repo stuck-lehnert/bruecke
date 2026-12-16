@@ -1,7 +1,7 @@
 import React from 'react'
 import { Button as HeroButton, Dropdown, Label } from '@heroui/react'
 
-export function ActionMenu({ label = 'Actions', items, trigger, primary }) {
+export function ActionMenu({ label = 'Actions', items, trigger, primary, popoverClassName }) {
   return (
     <Dropdown>
       <HeroButton
@@ -12,7 +12,7 @@ export function ActionMenu({ label = 'Actions', items, trigger, primary }) {
       >
         {trigger || '•••'}
       </HeroButton>
-      <Dropdown.Popover placement="bottom end">
+      <Dropdown.Popover placement="bottom end" className={popoverClassName}>
         <Dropdown.Menu
           aria-label={label}
           disabledKeys={items.flatMap((item, index) => (item.disabled ? [String(index)] : []))}
