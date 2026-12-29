@@ -273,7 +273,7 @@ func TestClientConfigHidesRemoteSubnets(t *testing.T) {
 		t.Fatalf("add free subnet: %v", err)
 	}
 	server := NewServer(Config{WGClientAllowedIPs: "0.0.0.0/0", WGServerPublicKey: "server", WGEndpoint: "server:51820"}, ServerDependencies{RemoteSubnets: store})
-	config := server.renderClientConfig("private", Client{IP: "10.44.0.2", IPv6: "fd44::2"})
+	config := server.clientProfile("private", Client{IP: "10.44.0.2", IPv6: "fd44::2"}).wireGuardConfig()
 	if strings.Contains(config, "10.10.0.0/24") {
 		t.Fatalf("remote subnet leaked into client config:\n%s", config)
 	}

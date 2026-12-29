@@ -188,6 +188,10 @@ export default {
   'ui.domain': 'Domäne',
   'ui.domains': 'Domänen',
   'ui.download': 'Herunterladen',
+  'ui.download_wireguard_config': 'WireGuard (.conf)',
+  'ui.download_network_manager_config': 'NetworkManager (.conf)',
+  'ui.network_manager_dns_priority_help':
+    'Verwende nach dem WireGuard-Import die UUID der neuen Verbindung, damit Brücke-DNS Vorrang vor DNS aus WLAN und anderen Verbindungen hat.',
   'ui.download_gpo_startup_script': 'GPO-Startskript herunterladen',
   'ui.edit_access': 'Zugriff bearbeiten',
   'ui.edit_domain': 'Domäne bearbeiten',

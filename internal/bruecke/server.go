@@ -166,27 +166,6 @@ func normalizeHostname(raw string) (string, error) {
 	return hostname, nil
 }
 
-func (s *Server) renderClientConfig(privateKey string, client Client) string {
-	settings := s.effectiveClientSettings(client)
-	var builder strings.Builder
-	fmt.Fprintf(&builder, "[Interface]\n")
-	fmt.Fprintf(&builder, "PrivateKey = %s\n", privateKey)
-	fmt.Fprintf(&builder, "Address = %s\n", clientAddressLine(client))
-	dns := dnsConfigLine(settings)
-	if dns != "" {
-		fmt.Fprintf(&builder, "DNS = %s\n", dns)
-	}
-	fmt.Fprintf(&builder, "\n[Peer]\n")
-	fmt.Fprintf(&builder, "PublicKey = %s\n", s.cfg.WGServerPublicKey)
-	fmt.Fprintf(&builder, "Endpoint = %s\n", s.cfg.WGEndpoint)
-	routes := allowedIPsWithDomainAccess(s.cfg.WGClientAllowedIPs, s.domains(), s.domainPolicyClients(), client)
-	fmt.Fprintf(&builder, "AllowedIPs = %s\n", withDNSGatewayRoute(routes, settings.WGServerIP))
-	if s.cfg.WGPersistentKeepalive > 0 {
-		fmt.Fprintf(&builder, "PersistentKeepalive = %d\n", s.cfg.WGPersistentKeepalive)
-	}
-	return builder.String()
-}
-
 func (s *Server) dnsConfigLine() string {
 	return dnsConfigLine(s.baseVPNSettings())
 }

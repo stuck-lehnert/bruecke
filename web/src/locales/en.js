@@ -192,6 +192,10 @@ export default {
   'ui.domain': 'Domain',
   'ui.domains': 'Domains',
   'ui.download': 'Download',
+  'ui.download_wireguard_config': 'WireGuard (.conf)',
+  'ui.download_network_manager_config': 'NetworkManager (.conf)',
+  'ui.network_manager_dns_priority_help':
+    'After importing the WireGuard file, use the new connection’s UUID to make Brücke DNS take precedence over DNS from Wi-Fi and other connections.',
   'ui.download_gpo_startup_script': 'Download GPO startup script',
   'ui.edit_access': 'Edit access',
   'ui.edit_domain': 'Edit domain',

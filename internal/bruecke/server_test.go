@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -174,14 +176,63 @@ func TestIssueClientConfigReturnsDomainLocalNetwork(t *testing.T) {
 	}
 	app := NewServer(Config{WGServerPublicKey: "server", WGEndpoint: "vpn.example.com:51820"}, ServerDependencies{Clients: store, Roots: roots, WireGuard: testWireGuard{}})
 
-	_, config, localNetworks, err := app.issueClientConfig(context.Background(), Enrollment{Hostname: "pc1", DomainID: domain.ID, PublicKey: "pub1"}, "private1")
+	_, profile, localNetworks, err := app.issueClientConfig(context.Background(), Enrollment{Hostname: "pc1", DomainID: domain.ID, PublicKey: "pub1"}, "private1")
 	if err != nil {
 		t.Fatalf("issue config: %v", err)
 	}
-	if !strings.Contains(config, "PrivateKey = private1") {
+	if config := profile.wireGuardConfig(); !strings.Contains(config, "PrivateKey = private1") {
 		t.Fatalf("config missing private key:\n%s", config)
 	}
 	if len(localNetworks) != 1 || localNetworks[0].Gateway != "10.10.0.1" || localNetworks[0].Subnet != "10.10.0.0/24" {
 		t.Fatalf("local networks=%+v", localNetworks)
+	}
+}
+
+func TestManualEnrollmentReturnsNetworkManagerWireGuardConfig(t *testing.T) {
+	now := time.Unix(1000, 0)
+	network, serverIP, ipv6Net, ipv6IP := testPools()
+	store, err := OpenStore(filepath.Join(t.TempDir(), "bruecke.json"), network, serverIP, ipv6Net, ipv6IP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots, err := OpenRootStore(filepath.Join(t.TempDir(), "roots.json"), nil, testVPNSettings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	domain, err := roots.AddDomain("Home", "", []string{"192.0.2.53"}, "home.local", []string{"internal"}, nil, false, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := NewServer(Config{
+		WGServerPublicKey:  "server",
+		WGEndpoint:         "vpn.example.com:51820",
+		WGClientAllowedIPs: "192.0.2.0/24",
+	}, ServerDependencies{
+		Clients:      store,
+		Roots:        roots,
+		WireGuard:    testWireGuard{},
+		Clock:        ClockFunc(func() time.Time { return now }),
+		KeyGenerator: WireGuardKeyGeneratorFunc(func() (string, string, error) { return "private1", "pub1", nil }),
+	})
+	app.sessions["token"] = adminSession{ExpiresAt: now.Add(time.Hour)}
+
+	body := `{"hostname":"laptop","domain_id":` + strconv.Quote(domain.ID) + `}`
+	req := httptest.NewRequest(http.MethodPost, "/api/admin/manual-enroll", strings.NewReader(body))
+	req.AddCookie(&http.Cookie{Name: adminCookieName, Value: "token"})
+	rec := httptest.NewRecorder()
+	app.Routes().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK || rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("enrollment status=%d cache-control=%q", rec.Code, rec.Header().Get("Cache-Control"))
+	}
+	var response adminManualEnrollResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &response); err != nil {
+		t.Fatal(err)
+	}
+	dnsLine := "DNS = " + domain.WGServerIP + ", home.local"
+	if !strings.Contains(response.Config, dnsLine+"\n") || !strings.Contains(response.Config, "AllowedIPs = 192.0.2.0/24, "+domain.WGServerIP+"/32\n") {
+		t.Fatal("WireGuard profile is missing the gateway DNS or its split-tunnel route")
+	}
+	if response.NetworkManagerConfig != strings.Replace(response.Config, dnsLine+"\n", dnsLine+", ~.\n", 1) {
+		t.Fatal("NetworkManager profile should add the DNS root routing domain to the same WireGuard profile")
 	}
 }

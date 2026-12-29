@@ -116,7 +116,17 @@ The most specific matching suffix wins. An equally specific match in the request
 
 Other queries go to Quad9's malware-blocking DNS over HTTPS by default. To use different encrypted upstreams, set `BRUECKE_GLOBAL_DNS_UPSTREAMS` to a comma-separated list of `https://host/dns-query` (DoH) or `tls://host[:port]` (DoT) URLs. Client queries are never retried over plaintext public DNS. Brücke uses the server's resolver to look up the upstream servers' own hostnames.
 
-New client profiles use only their own gateway IP as the DNS server (port 53 is implicit), and advertise only their own primary search domain. Update existing profiles to use the proxy. With `BRUECKE_APPLY_WG=false`, the operator must provide DNS on the advertised gateway addresses.
+New client profiles use their own gateway IP as the sole DNS server (port 53 is implicit) and use their own primary search domain to complete short names. With `BRUECKE_APPLY_WG=false`, the operator must provide DNS on the advertised gateway addresses.
+
+For Linux clients using NetworkManager, download **NetworkManager (.conf)** at manual enrollment. It is a WireGuard configuration that adds `~.` as a routing domain for the DNS root, so the gateway also receives queries outside the primary search domain. Brücke applies the current access rules to every query.
+
+Import the `.conf` and set the lowest NetworkManager DNS priority on the imported profile. This makes the Brücke resolver take precedence even over more specific DNS routes provided by other NetworkManager connections. The priority is a persistent NetworkManager setting. Replace `PROFILE_UUID` with the UUID printed by the import.
+
+```sh
+sudo nmcli connection import type wireguard file ./laptop.conf
+sudo nmcli connection modify uuid PROFILE_UUID ipv4.dns-priority -2147483648 ipv6.dns-priority -2147483648
+sudo nmcli connection up uuid PROFILE_UUID
+```
 
 ### Outbound WireGuard per domain or device
 

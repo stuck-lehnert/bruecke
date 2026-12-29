@@ -191,7 +191,7 @@ func (s *Server) handleEnrollFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	client, config, localNetworks, err := s.issueClientConfig(r.Context(), Enrollment{
+	client, profile, localNetworks, err := s.issueClientConfig(r.Context(), Enrollment{
 		Hostname:            handshake.Hostname,
 		DomainID:            handshake.DomainID,
 		DomainName:          handshake.DomainName,
@@ -215,6 +215,7 @@ func (s *Server) handleEnrollFinish(w http.ResponseWriter, r *http.Request) {
 	if s.logger != nil {
 		s.logger.Printf("issued hostname=%s ip=%s serial=%s", client.Hostname, client.IP, client.CertificateSerial)
 	}
+	config := profile.wireGuardConfig()
 	if strings.EqualFold(strings.TrimSpace(req.ResponseFormat), "json") {
 		writeJSON(w, http.StatusOK, enrollFinishResponse{
 			Config:        config,
@@ -230,13 +231,13 @@ func (s *Server) handleEnrollFinish(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, config)
 }
 
-func (s *Server) issueClientConfig(ctx context.Context, enrollment Enrollment, privateKey string) (Client, string, []DomainLocalNetwork, error) {
+func (s *Server) issueClientConfig(ctx context.Context, enrollment Enrollment, privateKey string) (Client, clientProfile, []DomainLocalNetwork, error) {
 	s.domainPolicyMu.Lock()
 	defer s.domainPolicyMu.Unlock()
 
 	domain, err := s.domain(enrollment.DomainID)
 	if err != nil {
-		return Client{}, "", nil, err
+		return Client{}, clientProfile{}, nil, err
 	}
 	enrollment.DomainID = domain.ID
 	enrollment.DomainName = domain.Name
@@ -246,15 +247,15 @@ func (s *Server) issueClientConfig(ctx context.Context, enrollment Enrollment, p
 		return s.wg.RotatePeer(ctx, oldPublicKey, publicKey, allowedIP, enabled)
 	})
 	if err != nil {
-		return Client{}, "", nil, err
+		return Client{}, clientProfile{}, nil, err
 	}
 	if err := s.syncDomainAccess(ctx); err != nil {
-		return Client{}, "", nil, err
+		return Client{}, clientProfile{}, nil, err
 	}
 	if err := s.syncRemoteRuntime(ctx); err != nil {
-		return Client{}, "", nil, err
+		return Client{}, clientProfile{}, nil, err
 	}
-	return client, s.renderClientConfig(privateKey, client), append([]DomainLocalNetwork{}, domain.LocalNetworks...), nil
+	return client, s.clientProfile(privateKey, client), append([]DomainLocalNetwork{}, domain.LocalNetworks...), nil
 }
 
 func certificatesFromEnrollmentRequest(req enrollStartRequest) ([]*x509.Certificate, error) {

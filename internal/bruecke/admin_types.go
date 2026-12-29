@@ -145,8 +145,9 @@ type adminManualEnrollRequest struct {
 }
 
 type adminManualEnrollResponse struct {
-	Hostname string      `json:"hostname"`
-	Address  string      `json:"address"`
-	Config   string      `json:"config"`
-	Client   adminClient `json:"client"`
+	Hostname             string      `json:"hostname"`
+	Address              string      `json:"address"`
+	Config               string      `json:"config"`
+	NetworkManagerConfig string      `json:"network_manager_config"`
+	Client               adminClient `json:"client"`
 }

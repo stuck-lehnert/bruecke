@@ -75,7 +75,7 @@ func (s *Server) handleAdminManualEnroll(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	client, config, _, err := s.issueClientConfig(r.Context(), Enrollment{
+	client, profile, _, err := s.issueClientConfig(r.Context(), Enrollment{
 		Hostname:           hostname,
 		DomainID:           domain.ID,
 		DomainName:         domain.Name,
@@ -95,11 +95,13 @@ func (s *Server) handleAdminManualEnroll(w http.ResponseWriter, r *http.Request)
 	if err != nil && s.logger != nil {
 		s.logger.Printf("wireguard status failed: %v", err)
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, adminManualEnrollResponse{
-		Hostname: client.Hostname,
-		Address:  clientAddressLine(client),
-		Config:   config,
-		Client:   s.adminClient(client, statuses, s.now()),
+		Hostname:             client.Hostname,
+		Address:              clientAddressLine(client),
+		Config:               profile.wireGuardConfig(),
+		NetworkManagerConfig: profile.networkManagerConfig(),
+		Client:               s.adminClient(client, statuses, s.now()),
 	})
 }
 

@@ -17,6 +17,7 @@ export function ManualEnrollment({ domains, onEnroll, initialDomain = '', onClos
   const [error, setError] = useState('')
   const [configOpen, setConfigOpen] = useState(false)
   const [qrOpen, setQROpen] = useState(false)
+  const [networkManagerDownloaded, setNetworkManagerDownloaded] = useState(false)
 
   useEffect(() => {
     if (!domains.some((domain) => domain.id === domainID)) setDomainID(domains[0]?.id || '')
@@ -52,15 +53,21 @@ export function ManualEnrollment({ domains, onEnroll, initialDomain = '', onClos
     }
   }
 
-  const downloadConfig = () => {
-    if (!result?.config) return
-    const blob = new Blob([result.config], { type: 'text/plain' })
+  const downloadConfig = (config, name) => {
+    if (!config) return
+    const blob = new Blob([config], { type: 'text/plain' })
     const url = URL.createObjectURL(blob)
     const link = document.createElement('a')
     link.href = url
-    link.download = `${result.hostname || 'bruecke'}.conf`
+    link.download = `${name}.conf`
     link.click()
     URL.revokeObjectURL(url)
+  }
+
+  const downloadNetworkManagerConfig = () => {
+    const name = /^[a-z0-9][a-z0-9.-]{0,14}$/.test(result.hostname) ? result.hostname : 'bruecke'
+    downloadConfig(result.network_manager_config, name)
+    setNetworkManagerDownloaded(true)
   }
 
   return (
@@ -81,9 +88,17 @@ export function ManualEnrollment({ domains, onEnroll, initialDomain = '', onClos
                 <Button className="ghost" onClick={copyConfig}>
                   {t('ui.copy')}
                 </Button>
-                <Button className="ghost" onClick={downloadConfig}>
-                  {t('ui.download')}
+                <Button
+                  className="ghost"
+                  onClick={() => downloadConfig(result.config, result.hostname || 'bruecke')}
+                >
+                  {t('ui.download_wireguard_config')}
                 </Button>
+                {result.network_manager_config && (
+                  <Button className="ghost" onClick={downloadNetworkManagerConfig}>
+                    {t('ui.download_network_manager_config')}
+                  </Button>
+                )}
                 {result.config && (
                   <Button
                     className="ghost"
@@ -108,6 +123,15 @@ export function ManualEnrollment({ domains, onEnroll, initialDomain = '', onClos
               </div>
             )}
           </ExpandableRow>
+          {networkManagerDownloaded && (
+            <Notice>
+              {t('ui.network_manager_dns_priority_help')}{' '}
+              <code>
+                nmcli connection modify uuid PROFILE_UUID ipv4.dns-priority -2147483648
+                ipv6.dns-priority -2147483648
+              </code>
+            </Notice>
+          )}
           {qrOpen && <WireGuardQR config={result.config} />}
         </>
       ) : (
